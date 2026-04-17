@@ -1,0 +1,1646 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/>
+<meta name="apple-mobile-web-app-capable" content="yes"/>
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"/>
+<meta name="theme-color" content="#06091a"/>
+<meta name="description" content="Complete school management platform for modern Ghana"/>
+<title>Das SMS Ai</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"/>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet"/>
+<style>
+*{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+html,body{height:100%;font-family:'Inter',system-ui,sans-serif;background:#06091a;color:#eef2ff;overflow:hidden}
+#root{height:100%;display:flex;flex-direction:column}
+::-webkit-scrollbar{width:4px;height:4px}
+::-webkit-scrollbar-thumb{background:rgba(150,150,200,.2);border-radius:2px}
+button,input,select,textarea{font-family:inherit}
+input[type=number]::-webkit-inner-spin-button,
+input[type=number]::-webkit-outer-spin-button{-webkit-appearance:none}
+input[type=number]{-moz-appearance:textfield}
+@keyframes spin{to{transform:rotate(360deg)}}
+@keyframes fadeIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}
+@keyframes shimmer{0%{transform:translateX(-100%)}100%{transform:translateX(200%)}}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:.5}}
+@media print{
+  body{background:#fff!important;color:#000!important}
+  .no-print{display:none!important}
+  .print-only{display:block!important}
+  *{color:#000!important;background:transparent!important;border-color:#ccc!important}
+}
+.print-only{display:none}
+</style>
+</head>
+<body>
+<div id="root"></div>
+
+<script>
+/* ── inline storage shim (same API as artifact window.storage) ── */
+window.storage = {
+  _data: (() => {
+    try { return JSON.parse(localStorage.getItem('__dassms__') || '{}'); }
+    catch { return {}; }
+  })(),
+  _save() {
+    try { localStorage.setItem('__dassms__', JSON.stringify(this._data)); } catch {}
+  },
+  async get(key) {
+    const value = this._data[key];
+    return value !== undefined ? { key, value } : null;
+  },
+  async set(key, value) {
+    this._data[key] = value; this._save(); return { key, value };
+  },
+  async delete(key) {
+    delete this._data[key]; this._save(); return { key, deleted: true };
+  },
+  async list(prefix = '') {
+    const keys = Object.keys(this._data).filter(k => k.startsWith(prefix));
+    return { keys };
+  }
+};
+</script>
+
+<script type="module">
+// ── React + ReactDOM from CDN ──────────────────────────────────
+import React, { useState, useEffect, useRef, useCallback } from 'https://esm.sh/react@18';
+import { createRoot } from 'https://esm.sh/react-dom@18/client';
+const { createElement: h, Fragment } = React;
+
+/* ════════════════════════════════════════════════════════════
+   TOKENS
+════════════════════════════════════════════════════════════ */
+const C = {
+  indigo:'#4f46e5',indigoH:'#4338ca',indigoL:'#818cf8',
+  indigoDim:'rgba(79,70,229,0.12)',indigoRing:'rgba(79,70,229,0.25)',
+  emerald:'#059669',emeraldL:'#10b981',emeraldDim:'rgba(16,185,129,0.12)',
+  amber:'#d97706',amberDim:'rgba(245,158,11,0.12)',
+  rose:'#e11d48',roseDim:'rgba(225,29,72,0.12)',
+  violet:'#7c3aed',violetDim:'rgba(124,58,237,0.12)',
+  sky:'#0284c7',skyDim:'rgba(2,132,199,0.12)',
+};
+
+const mkT = d => d ? {
+  bg:'#06091a',surf:'#0e1629',surf2:'#121e38',
+  nav:'rgba(6,9,26,0.97)',navB:'rgba(255,255,255,0.07)',
+  text:'#eef2ff',text2:'rgba(200,215,255,0.65)',text3:'rgba(200,215,255,0.3)',
+  brd:'rgba(255,255,255,0.08)',inp:'#111d35',inpB:'rgba(255,255,255,0.13)',
+  tag:'rgba(255,255,255,0.05)',mode:'dark',
+} : {
+  bg:'#f1f5ff',surf:'#ffffff',surf2:'#f7f9ff',
+  nav:'rgba(255,255,255,0.98)',navB:'rgba(79,70,229,0.1)',
+  text:'#0f1730',text2:'#475680',text3:'#9ba8cc',
+  brd:'rgba(79,70,229,0.11)',inp:'#ffffff',inpB:'rgba(79,70,229,0.22)',
+  tag:'rgba(79,70,229,0.04)',mode:'light',
+};
+
+/* ════════════════════════════════════════════════════════════
+   DATABASE
+════════════════════════════════════════════════════════════ */
+const SUBJECTS=['Mathematics','English Language','Integrated Science','Social Studies','ICT','French','Ghanaian Language','Creative Arts','Religious & Moral Ed.'];
+const CLASSES=['JHS 1A','JHS 1B','JHS 2A','JHS 2B','JHS 3A','JHS 3B','SHS 1A','SHS 2A','SHS 3A'];
+const STORAGE_KEYS={users:'db:users',schools:'db:schools',students:'db:students',loans:'db:loans',attendance:'db:attendance',classtests:'db:classtests',projects:'db:projects',sba:'db:sba',classroomItems:'db:classroomItems',payments:'db:payments'};
+const SEED={users:[],schools:[],students:[],loans:[],attendance:[],classtests:[],projects:[],sba:{},classroomItems:[],payments:[]};
+
+const DB = {
+  _mem:{},
+  async load(key){
+    try{
+      const r=await Promise.race([window.storage.get(key),new Promise((_,j)=>setTimeout(()=>j(new Error('timeout')),2000))]);
+      return r?JSON.parse(r.value):null;
+    }catch{return this._mem[key]||null;}
+  },
+  async save(key,data){
+    try{
+      await Promise.race([window.storage.set(key,JSON.stringify(data)),new Promise((_,j)=>setTimeout(()=>j(new Error('timeout')),2000))]);
+    }catch{}
+    this._mem[key]=data;
+  },
+  async init(){
+    for(const [col,key] of Object.entries(STORAGE_KEYS)){
+      try{
+        let data=await this.load(key);
+        if(data===null){ data=SEED[col]!==undefined?SEED[col]:[];}
+        this._mem[key]=data;
+        await this.save(key,data);
+      }catch{this._mem[key]=SEED[col]!==undefined?SEED[col]:[];}
+    }
+  },
+  get(key){return this._mem[key]||null;},
+  async set(key,data){this._mem[key]=data;await this.save(key,data);},
+  col(name){return this.get(STORAGE_KEYS[name])||(Array.isArray(SEED[name])?[]:{});},
+  async updateCol(name,data){await this.set(STORAGE_KEYS[name],data);},
+};
+
+const getStudents=()=>DB.col('students');
+const getLoans=()=>DB.col('loans');
+
+function useDB(){
+  const [ready,setReady]=useState(false);
+  useEffect(()=>{
+    const t=setTimeout(()=>setReady(true),3000);
+    DB.init().then(()=>{clearTimeout(t);setReady(true);}).catch(()=>{clearTimeout(t);setReady(true);});
+  },[]);
+  return ready;
+}
+
+/* ════════════════════════════════════════════════════════════
+   HELPERS
+════════════════════════════════════════════════════════════ */
+const fmtN=n=>Math.round(n).toLocaleString();
+const fmtG=n=>'GHS '+fmtN(n);
+const pct=(a,b)=>b===0?0:Math.round((a/b)*100);
+const dlt=(a,b)=>b===0?0:Math.round(((a-b)/b)*100);
+const today=()=>new Date().toISOString().split('T')[0];
+
+const getProficiency=t=>{
+  if(t>=90)return{band:'HP',label:'Highly Proficient',color:C.emerald};
+  if(t>=80)return{band:'P',label:'Proficient',color:C.indigo};
+  if(t>=70)return{band:'AP',label:'Approaching Proficiency',color:C.sky};
+  if(t>=60)return{band:'D',label:'Developing',color:C.amber};
+  if(t>=50)return{band:'E',label:'Emerging',color:C.rose};
+  return{band:'U',label:'Unsatisfactory',color:'#dc2626'};
+};
+
+const getRemark=band=>({
+  HP:'Outstanding performance. Keep up the excellent work!',
+  P:'Very good performance. A little more effort will take you to the top.',
+  AP:'Good performance. You are close to proficiency — push harder.',
+  D:'Fair performance. More consistent study is needed.',
+  E:'Below expectation. Seek help and put in more effort.',
+  U:'Unsatisfactory. Urgent intervention required.',
+}[band]||'');
+
+const callAI=async(prompt,sys='')=>{
+  const body={model:'claude-sonnet-4-20250514',max_tokens:1000,messages:[{role:'user',content:prompt}]};
+  if(sys)body.system=sys;
+  const r=await fetch('https://api.anthropic.com/v1/messages',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  const d=await r.json();
+  return d.content?.map(b=>b.text||'').join('')||'';
+};
+
+const readFileB64=file=>new Promise((res,rej)=>{
+  const r=new FileReader();
+  r.onload=()=>res(r.result);
+  r.onerror=rej;
+  r.readAsDataURL(file);
+});
+
+/* speak */
+let _spkActive=false;
+const speak=(text,onEnd)=>{
+  if(!window.speechSynthesis)return;
+  window.speechSynthesis.cancel();
+  const u=new SpeechSynthesisUtterance(text);
+  u.rate=0.92;u.pitch=1.05;u.volume=1;
+  const voices=window.speechSynthesis.getVoices();
+  const pref=voices.find(v=>/female|zira|susan|samantha|karen|moira/i.test(v.name))||voices.find(v=>v.lang.startsWith('en'))||voices[0];
+  if(pref)u.voice=pref;
+  u.onend=()=>{_spkActive=false;onEnd&&onEnd();};
+  _spkActive=true;
+  window.speechSynthesis.speak(u);
+};
+const stopSpeak=()=>{window.speechSynthesis?.cancel();_spkActive=false;};
+
+function useW(){
+  const [w,setW]=useState(window.innerWidth);
+  useEffect(()=>{const fn=()=>setW(window.innerWidth);window.addEventListener('resize',fn);return()=>window.removeEventListener('resize',fn);},[]);
+  return w;
+}
+
+/* ════════════════════════════════════════════════════════════
+   CLASSROOM STORE
+════════════════════════════════════════════════════════════ */
+const ClassroomStore=(() => {
+  let items=DB.col('classroomItems')||[];
+  const listeners=new Set();
+  return {
+    getAll:()=>[...items],
+    add:async item=>{items=[item,...items];await DB.updateCol('classroomItems',items);listeners.forEach(fn=>fn());},
+    subscribe:fn=>{listeners.add(fn);return()=>listeners.delete(fn);},
+  };
+})();
+function useClassroomItems(){const [items,setItems]=useState(ClassroomStore.getAll());useEffect(()=>ClassroomStore.subscribe(()=>setItems(ClassroomStore.getAll())),[]);return items;}
+
+/* ════════════════════════════════════════════════════════════
+   BASE UI
+════════════════════════════════════════════════════════════ */
+function Ic({p,s=18,c='currentColor'}){
+  return h('svg',{width:s,height:s,viewBox:'0 0 24 24',fill:'none',stroke:c,strokeWidth:'1.6',strokeLinecap:'round',strokeLinejoin:'round',style:{flexShrink:0}},
+    h('path',{d:p}));
+}
+
+function Av({i,color,size=36}){
+  return h('div',{style:{width:size,height:size,borderRadius:'50%',background:color,display:'flex',alignItems:'center',justifyContent:'center',color:'#fff',fontWeight:700,fontSize:size*.34,flexShrink:0}},[i]);
+}
+
+function PassportPhoto({src,av,color,size=52,editable=false,onChange}){
+  const ref=useRef(null);
+  return h('div',{style:{position:'relative',width:size,height:size,flexShrink:0}},
+    src
+      ? h('img',{src,alt:'photo',style:{width:size,height:size,borderRadius:'50%',objectFit:'cover',border:'3px solid '+color}})
+      : h('div',{style:{width:size,height:size,borderRadius:'50%',background:color,display:'flex',alignItems:'center',justifyContent:'center',color:'#fff',fontWeight:700,fontSize:size*.34,border:'3px solid '+color}},av),
+    editable && h(Fragment,null,
+      h('input',{ref,type:'file',accept:'image/*',style:{display:'none'},onChange:async e=>{if(e.target.files[0]){const b64=await readFileB64(e.target.files[0]);onChange&&onChange(b64);}}}),
+      h('button',{onClick:()=>ref.current&&ref.current.click(),style:{position:'absolute',bottom:0,right:0,width:22,height:22,borderRadius:'50%',background:C.indigo,border:'2px solid #fff',cursor:'pointer',display:'flex',alignItems:'center',justifyContent:'center',padding:0}},
+        h(Ic,{p:'M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 0110.07 4h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0018.07 7H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z M15 13a3 3 0 11-6 0 3 3 0 016 0z',s:12,c:'#fff'})
+      )
+    )
+  );
+}
+
+function Tag({label,color,bg,dot}){
+  return h('span',{style:{display:'inline-flex',alignItems:'center',gap:4,background:bg,color,fontSize:11,padding:'3px 9px',borderRadius:20,fontWeight:600,whiteSpace:'nowrap'}},
+    dot && h('span',{style:{width:5,height:5,borderRadius:'50%',background:color,display:'inline-block'}}),
+    label
+  );
+}
+
+function Btn({label,onClick,color=C.indigo,outline=false,full=false,sm=false,loading=false,disabled=false,icon}){
+  const dis=disabled||loading;
+  return h('button',{onClick,disabled:dis,style:{display:'inline-flex',alignItems:'center',justifyContent:'center',gap:6,background:dis?'rgba(150,160,180,.15)':outline?'transparent':color,color:dis?'rgba(150,160,180,.45)':outline?color:'#fff',border:'1.5px solid '+(dis?'rgba(150,160,180,.2)':color),borderRadius:10,padding:sm?'7px 14px':'10px 20px',fontSize:sm?12:13,cursor:dis?'not-allowed':'pointer',fontWeight:600,width:full?'100%':'auto',whiteSpace:'nowrap',fontFamily:'inherit'}},
+    icon&&!loading&&h(Ic,{p:icon,s:14,c:dis?'rgba(150,160,180,.45)':outline?color:'#fff'}),
+    loading?'Please wait...':label
+  );
+}
+
+function Inp({label,value,onChange,placeholder,type='text',T,error,onKeyDown,rows,hint}){
+  const style={width:'100%',padding:'10px 12px',borderRadius:10,border:'1.5px solid '+(error?C.rose:T.inpB),fontSize:13,outline:'none',background:T.inp,color:T.text,fontFamily:'inherit',boxSizing:'border-box'};
+  return h('div',{style:{marginBottom:14}},
+    label&&h('label',{style:{fontSize:12,fontWeight:600,color:T.text2,display:'block',marginBottom:5}},label),
+    rows
+      ? h('textarea',{value,onChange,placeholder,rows,style:{...style,resize:'vertical'},onFocus:e=>e.target.style.borderColor=C.indigo,onBlur:e=>e.target.style.borderColor=error?C.rose:T.inpB})
+      : h('input',{type,value,onChange,placeholder,onKeyDown,style,onFocus:e=>e.target.style.borderColor=C.indigo,onBlur:e=>e.target.style.borderColor=error?C.rose:T.inpB}),
+    hint&&!error&&h('p',{style:{fontSize:11,color:T.text3,marginTop:3}},hint),
+    error&&h('p',{style:{fontSize:11,color:C.rose,marginTop:3}},'⚠ '+error)
+  );
+}
+
+function Sel({label,value,onChange,options,T}){
+  return h('div',{style:{marginBottom:14}},
+    label&&h('label',{style:{fontSize:12,fontWeight:600,color:T.text2,display:'block',marginBottom:5}},label),
+    h('select',{value,onChange,style:{width:'100%',padding:'10px 12px',borderRadius:10,border:'1.5px solid '+T.inpB,fontSize:13,outline:'none',background:T.inp,color:T.text,fontFamily:'inherit'}},
+      options.map(o=>{const v=Array.isArray(o)?o[0]:o,l=Array.isArray(o)?o[1]:o;return h('option',{key:v,value:v},l);})
+    )
+  );
+}
+
+function Sheet({title,onClose,children,T,sub}){
+  return h('div',{style:{position:'fixed',inset:0,background:'rgba(0,0,0,0.65)',display:'flex',alignItems:'flex-end',justifyContent:'center',zIndex:9999},onClick:e=>e.target===e.currentTarget&&onClose()},
+    h('div',{style:{background:T.surf,borderRadius:'20px 20px 0 0',width:'100%',maxWidth:520,maxHeight:'92vh',display:'flex',flexDirection:'column'}},
+      h('div',{style:{width:36,height:4,borderRadius:2,background:T.brd,margin:'10px auto 0'}}),
+      h('div',{style:{display:'flex',justifyContent:'space-between',alignItems:'flex-start',padding:'14px 18px 10px'}},
+        h('div',null,
+          h('h3',{style:{fontSize:16,fontWeight:700,color:T.text}},title),
+          sub&&h('p',{style:{fontSize:12,color:T.text2,marginTop:2}},sub)
+        ),
+        h('button',{onClick:onClose,style:{background:T.tag,border:'1px solid '+T.brd,borderRadius:8,width:28,height:28,cursor:'pointer',color:T.text2,display:'flex',alignItems:'center',justifyContent:'center',fontFamily:'inherit',fontSize:18}},'×')
+      ),
+      h('div',{style:{flex:1,overflowY:'auto',padding:'2px 18px 32px'}},children)
+    )
+  );
+}
+
+function Card({children,T,mb=12,title,action,p=16,accent}){
+  return h('div',{style:{background:T.surf,border:'1.5px solid '+(accent||T.brd),borderRadius:14,padding:p,marginBottom:mb}},
+    (title||action)&&h('div',{style:{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:12}},
+      title&&h('h4',{style:{fontSize:13,fontWeight:700,color:T.text}},title),
+      action
+    ),
+    children
+  );
+}
+
+function SC({label,value,color,T,spark,sub}){
+  return h('div',{style:{background:T.surf,border:'1px solid '+T.brd,borderRadius:13,padding:'13px 14px'}},
+    h('p',{style:{fontSize:11,color:T.text2,marginBottom:8,fontWeight:500}},label),
+    h('div',{style:{display:'flex',alignItems:'flex-end',justifyContent:'space-between',gap:6}},
+      h('div',null,
+        h('p',{style:{fontSize:21,fontWeight:700,color:T.text,letterSpacing:-0.5,lineHeight:1}},value),
+        sub&&h('p',{style:{fontSize:10,color:T.text3,marginTop:3}},sub)
+      ),
+      spark&&h(Spark,{data:spark,color})
+    )
+  );
+}
+
+function Spark({data,color}){
+  if(!data||data.length<2)return null;
+  const mn=Math.min(...data),mx=Math.max(...data),rng=mx-mn||1;
+  const pts=data.map((v,i)=>`${(i/(data.length-1))*68},${24-((v-mn)/rng)*20}`).join(' ');
+  return h('svg',{width:70,height:26,style:{display:'block',flexShrink:0}},
+    h('polyline',{points:pts,fill:'none',stroke:color,strokeWidth:'1.5',strokeLinecap:'round',strokeLinejoin:'round'}),
+    h('circle',{cx:68,cy:24-((data.at(-1)-mn)/rng)*20,r:'2.5',fill:color})
+  );
+}
+
+function PBar({p,color,T,label,slim}){
+  return h('div',{style:{marginBottom:label?9:0}},
+    label&&h('div',{style:{display:'flex',justifyContent:'space-between',fontSize:11,color:T.text2,marginBottom:4}},
+      h('span',null,label),h('span',{style:{fontWeight:600,color}},p+'%')
+    ),
+    h('div',{style:{height:slim?4:6,background:T.surf2,borderRadius:4,overflow:'hidden'}},
+      h('div',{style:{width:Math.max(0,Math.min(100,p))+'%',height:'100%',background:color,borderRadius:4,transition:'width .4s'}})
+    )
+  );
+}
+
+const IC={
+  dash:'M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6',
+  intel:'M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z',
+  schools:'M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5',
+  students:'M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197M13 7a4 4 0 11-8 0 4 4 0 018 0z',
+  fees:'M3 10h18M7 15h1m4 0h1m-7 4h12a3 3 0 003-3V8a3 3 0 00-3-3H6a3 3 0 00-3 3v8a3 3 0 003 3z',
+  loans:'M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1',
+  attendance:'M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z',
+  classtest:'M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2',
+  projects:'M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10',
+  sba:'M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z',
+  hw:'M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4',
+  class:'M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17H3a2 2 0 01-2-2V5a2 2 0 012-2h14a2 2 0 012 2v10a2 2 0 01-2 2h-2',
+  reports:'M9 17v-2m3 2v-4m3 4v-6m2 10H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z',
+  exams:'M9 12l2 2 4-4M7.835 4.697a3.42 3.42 0 001.946-.806 3.42 3.42 0 014.438 0 3.42 3.42 0 001.946.806 3.42 3.42 0 013.138 3.138',
+  transfers:'M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4',
+  logout:'M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1',
+  menu:'M4 6h16M4 12h16M4 18h16',
+  close:'M6 18L18 6M6 6l12 12',
+  plus:'M12 4v16m8-8H4',
+  search:'M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0',
+  check:'M5 13l4 4L19 7',
+  back:'M10 19l-7-7m0 0l7-7m-7 7h18',
+  sun:'M12 3v1m0 16v1m9-9h-1M4 12H3m15.364 6.364l-.707-.707M6.343 6.343l-.707-.707m12.728 0l-.707.707M6.343 17.657l-.707.707M16 12a4 4 0 11-8 0 4 4 0 018 0z',
+  moon:'M20.354 15.354A9 9 0 018.646 3.646 9.003 9.003 0 0012 21a9.003 9.003 0 008.354-5.646z',
+  chat:'M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 5v-5z',
+};
+
+const NAV_ITEMS={
+  'Super Admin':[['dash','Dashboard'],['intel','Intelligence'],['schools','Schools'],['students','Students'],['attendance','Attendance'],['classtest','Class Tests'],['projects','Projects'],['sba','SBA Marks'],['fees','Fees'],['loans','Financial Aid'],['hw','Homework AI'],['class','AI Classroom'],['reports','Report Cards'],['exams','Entrance Exams'],['transfers','Transfers']],
+  'Teacher':[['dash','Dashboard'],['students','Students'],['attendance','Attendance'],['classtest','Class Tests'],['projects','Projects'],['sba','SBA Marks'],['hw','Homework AI'],['class','AI Classroom'],['reports','Report Cards']],
+  'Student':[['dash','Dashboard'],['class','AI Classroom'],['exams','Entrance Exams']],
+  'Parent':[['dash','Dashboard'],['fees','Fees'],['loans','Financial Aid']],
+};
+
+function Logo(){
+  return h('div',{style:{display:'flex',alignItems:'center',gap:8}},
+    h('div',{style:{width:32,height:32,borderRadius:9,background:'linear-gradient(135deg,'+C.indigo+','+C.violet+')',display:'flex',alignItems:'center',justifyContent:'center',flexShrink:0}},
+      h(Ic,{p:'M12 6V4m0 2a2 2 0 100 4m0-4a2 2 0 110 4m-6 8a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4m6 6v10m6-2a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4',s:16,c:'#fff'})
+    ),
+    h('div',null,
+      h('p',{style:{fontWeight:800,fontSize:13,color:'#fff',letterSpacing:-0.3}},'Das SMS Ai'),
+      h('p',{style:{fontSize:8,color:'rgba(165,180,252,.55)',letterSpacing:2,fontWeight:600}},'SCHOOL PLATFORM')
+    )
+  );
+}
+
+function Toast({msg,onDone}){
+  useEffect(()=>{const t=setTimeout(onDone,3200);return()=>clearTimeout(t);},[]);
+  return h('div',{style:{position:'fixed',bottom:80,left:'50%',transform:'translateX(-50%)',background:C.indigo,color:'#fff',padding:'10px 18px',borderRadius:12,fontSize:13,fontWeight:600,zIndex:9998,boxShadow:'0 4px 20px rgba(0,0,0,.3)',whiteSpace:'nowrap',maxWidth:'90vw',textAlign:'center'}},msg);
+}
+
+/* ════════════════════════════════════════════════════════════
+   APP ROOT
+════════════════════════════════════════════════════════════ */
+function App(){
+  const [screen,setScreen]=useState('land');
+  const [dark,setDark]=useState(true);
+  const [user,setUser]=useState(null);
+  const dbReady=useDB();
+  const T=mkT(dark);
+
+  if(!dbReady)return h('div',{style:{height:'100vh',display:'flex',flexDirection:'column',alignItems:'center',justifyContent:'center',background:'#06091a',gap:16}},
+    h('div',{style:{width:44,height:44,borderRadius:12,background:'linear-gradient(135deg,'+C.indigo+','+C.violet+')',display:'flex',alignItems:'center',justifyContent:'center'}},
+      h(Ic,{p:'M12 6V4m0 2a2 2 0 100 4m0-4a2 2 0 110 4m-6 8a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4m6 6v10m6-2a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4',s:22,c:'#fff'})
+    ),
+    h('p',{style:{color:'rgba(200,215,255,.6)',fontSize:14,fontWeight:600}},'Das SMS Ai'),
+    h('div',{style:{width:120,height:3,background:'rgba(255,255,255,.08)',borderRadius:2,overflow:'hidden'}},
+      h('div',{style:{width:'60%',height:'100%',background:'linear-gradient(90deg,'+C.indigo+','+C.violet+')',borderRadius:2,animation:'shimmer 1.2s ease-in-out infinite'}})
+    )
+  );
+
+  if(screen==='land')return h(Landing,{dark,setDark,go:setScreen,T});
+  if(screen==='login')return h(Login,{dark,setDark,go:setScreen,onAuth:u=>{setUser(u);setScreen('app');},T});
+  if(screen==='signup')return h(Signup,{dark,setDark,go:setScreen,onAuth:u=>{setUser(u);setScreen('app');},T});
+  if(screen==='app')return h(Shell,{dark,setDark,user,onLogout:()=>{setUser(null);setScreen('land');},T});
+  return null;
+}
+
+/* ════════════════════════════════════════════════════════════
+   LANDING
+════════════════════════════════════════════════════════════ */
+function Landing({dark,setDark,go,T}){
+  const mob=useW()<640;
+  const feats=[
+    {t:'AI Classrooms',d:'Interactive slides & audio tutor',c:C.indigo,ic:IC.class},
+    {t:'Flutterwave Payments',d:'MoMo, card & bank integrated',c:C.emerald,ic:IC.fees},
+    {t:'Attendance Register',d:'Daily roll call & auto-summary',c:C.sky,ic:IC.attendance},
+    {t:'Class Tests & Projects',d:'Manual or AI-generated',c:C.violet,ic:IC.classtest},
+    {t:'SBA Entry',d:'SBA 50% + Exam 50% = 100%',c:C.amber,ic:IC.sba},
+    {t:'Report Cards',d:'Proficiency bands auto-computed',c:C.rose,ic:IC.reports},
+    {t:'Entrance Exams',d:'AI-generated, auto-graded',c:C.indigo,ic:IC.exams},
+    {t:'Financial Intelligence',d:'Fee elasticity & projections',c:C.violet,ic:IC.intel},
+  ];
+  return h('div',{style:{fontFamily:'inherit',background:'#070914',color:'#fff',overflowY:'auto',overflowX:'hidden',height:'100vh'}},
+    /* nav */
+    h('nav',{style:{position:'sticky',top:0,zIndex:200,height:56,display:'flex',alignItems:'center',justifyContent:'space-between',padding:'0 '+(mob?'16px':'5vw'),background:'rgba(7,9,20,.96)',backdropFilter:'blur(18px)',borderBottom:'1px solid rgba(255,255,255,.06)'}},
+      h(Logo),
+      h('div',{style:{display:'flex',gap:8,alignItems:'center'}},
+        h('button',{onClick:()=>setDark(d=>!d),style:{background:'rgba(255,255,255,.07)',border:'1px solid rgba(255,255,255,.1)',borderRadius:8,width:34,height:34,display:'flex',alignItems:'center',justifyContent:'center',cursor:'pointer'}},
+          h(Ic,{p:dark?IC.sun:IC.moon,s:15,c:'rgba(255,255,255,.6)'})
+        ),
+        !mob&&h('button',{onClick:()=>go('login'),style:{background:'transparent',color:'rgba(220,228,255,.8)',border:'1.5px solid rgba(255,255,255,.15)',padding:'7px 16px',borderRadius:10,fontSize:13,fontWeight:600,cursor:'pointer'}},'Sign in'),
+        h('button',{onClick:()=>go('signup'),style:{background:'linear-gradient(135deg,'+C.indigo+','+C.violet+')',color:'#fff',border:'none',padding:'8px 18px',borderRadius:10,fontSize:13,fontWeight:700,cursor:'pointer'}},'Get Started')
+      )
+    ),
+    /* hero */
+    h('section',{style:{background:'radial-gradient(ellipse 80% 50% at 60% -10%,rgba(79,70,229,.22),transparent 70%),#070914',padding:mob?'64px 20px 72px':'96px 6vw 108px',textAlign:mob?'center':'left'}},
+      h('div',{style:{maxWidth:580,margin:mob?'0 auto':undefined}},
+        h('div',{style:{display:'inline-flex',alignItems:'center',gap:7,background:'rgba(79,70,229,.13)',border:'1px solid rgba(99,102,241,.28)',padding:'5px 14px',borderRadius:24,marginBottom:24}},
+          h('span',{style:{width:6,height:6,borderRadius:'50%',background:C.indigoL,display:'inline-block'}}),
+          h('span',{style:{fontSize:12,color:'#a5b4fc',fontWeight:600}},'Powered by Claude AI · Made in Ghana')
+        ),
+        h('h1',{style:{fontSize:mob?'clamp(32px,9vw,46px)':'clamp(38px,4.5vw,60px)',fontWeight:800,lineHeight:1.08,letterSpacing:-2.5,marginBottom:20}},
+          'The complete school platform for ',
+          h('span',{style:{background:'linear-gradient(135deg,#818cf8,#c084fc)',WebkitBackgroundClip:'text',WebkitTextFillColor:'transparent'}},'modern Ghana.')
+        ),
+        h('p',{style:{fontSize:mob?15:17,color:'rgba(200,215,255,.52)',lineHeight:1.85,marginBottom:32,maxWidth:470}},'Attendance, class tests, projects, SBA entry, AI report cards, Flutterwave payments, and financial intelligence. Create your account and set up your school in 60 seconds.'),
+        h('div',{style:{display:'flex',gap:10,flexWrap:'wrap',justifyContent:mob?'center':'flex-start',marginBottom:40}},
+          h('button',{onClick:()=>go('signup'),style:{background:'linear-gradient(135deg,'+C.indigo+','+C.violet+')',color:'#fff',border:'none',padding:'13px 28px',borderRadius:12,fontSize:15,fontWeight:700,cursor:'pointer'}},'Create Free Account'),
+          h('button',{onClick:()=>go('login'),style:{background:'rgba(255,255,255,.06)',color:'rgba(220,228,255,.8)',border:'1.5px solid rgba(255,255,255,.14)',padding:'13px 24px',borderRadius:12,fontSize:15,fontWeight:600,cursor:'pointer'}},'Sign In')
+        )
+      )
+    ),
+    /* features */
+    h('section',{style:{padding:mob?'48px 20px 56px':'80px 6vw 88px'}},
+      h('h2',{style:{fontSize:mob?26:34,fontWeight:800,letterSpacing:-1.5,marginBottom:32,textAlign:'center'}},'Everything your school needs.'),
+      h('div',{style:{display:'grid',gridTemplateColumns:mob?'1fr 1fr':'repeat(4,1fr)',gap:12,maxWidth:1100,margin:'0 auto'}},
+        feats.map(f=>h('div',{key:f.t,style:{background:'rgba(255,255,255,.028)',border:'1px solid rgba(255,255,255,.07)',borderRadius:14,padding:'16px 14px'}},
+          h('div',{style:{width:36,height:36,borderRadius:10,background:f.c+'1a',display:'flex',alignItems:'center',justifyContent:'center',marginBottom:11}},h(Ic,{p:f.ic,s:17,c:f.c})),
+          h('p',{style:{fontSize:13,fontWeight:700,color:'#fff',marginBottom:4}},f.t),
+          h('p',{style:{fontSize:12,color:'rgba(200,215,255,.38)',lineHeight:1.6}},f.d)
+        ))
+      )
+    ),
+    /* cta */
+    h('section',{style:{padding:mob?'56px 20px 64px':'80px 6vw 88px',textAlign:'center',background:'rgba(255,255,255,.014)'}},
+      h('h2',{style:{fontSize:mob?28:42,fontWeight:800,letterSpacing:-2,marginBottom:14}},'Ready to transform your school?'),
+      h('p',{style:{fontSize:15,color:'rgba(200,215,255,.4)',marginBottom:30}},'Free to start. No credit card needed.'),
+      h('div',{style:{display:'flex',gap:10,justifyContent:'center',flexWrap:'wrap'}},
+        h('button',{onClick:()=>go('signup'),style:{background:'linear-gradient(135deg,'+C.indigo+','+C.violet+')',color:'#fff',border:'none',padding:'14px 32px',borderRadius:12,fontSize:15,fontWeight:700,cursor:'pointer'}},'Get Started Free'),
+        h('button',{onClick:()=>go('login'),style:{background:'rgba(255,255,255,.06)',color:'rgba(220,228,255,.8)',border:'1.5px solid rgba(255,255,255,.14)',padding:'14px 24px',borderRadius:12,fontSize:15,fontWeight:600,cursor:'pointer'}},'Sign In')
+      )
+    ),
+    h('footer',{style:{background:'#050810',borderTop:'1px solid rgba(255,255,255,.04)',padding:'28px 20px',textAlign:'center'}},
+      h(Logo),
+      h('p',{style:{fontSize:11,color:'rgba(200,215,255,.22)',marginTop:14}},'© 2025 Das SMS Ai · Accra, Ghana · Flutterwave & Claude AI')
+    )
+  );
+}
+
+/* ════════════════════════════════════════════════════════════
+   AUTH WRAP
+════════════════════════════════════════════════════════════ */
+function AuthWrap({dark,setDark,back,go,children,T}){
+  return h('div',{style:{minHeight:'100vh',background:T.bg,display:'flex',flexDirection:'column',overflowY:'auto'}},
+    h('div',{style:{height:52,display:'flex',alignItems:'center',justifyContent:'space-between',padding:'0 16px',background:T.nav,borderBottom:'1px solid '+T.navB,flexShrink:0}},
+      h('button',{onClick:()=>go(back),style:{background:'none',border:'none',cursor:'pointer',fontSize:13,color:T.text2,display:'flex',alignItems:'center',gap:5,fontFamily:'inherit'}},h(Ic,{p:IC.back,s:14,c:T.text2}),' Back'),
+      h(Logo),
+      h('button',{onClick:()=>setDark(d=>!d),style:{background:T.tag,border:'1px solid '+T.brd,borderRadius:8,width:32,height:32,display:'flex',alignItems:'center',justifyContent:'center',cursor:'pointer'}},h(Ic,{p:dark?IC.sun:IC.moon,s:14,c:T.text2}))
+    ),
+    h('div',{style:{flex:1,display:'flex',alignItems:'flex-start',justifyContent:'center',padding:'28px 16px 48px'}},children)
+  );
+}
+
+/* ════════════════════════════════════════════════════════════
+   LOGIN
+════════════════════════════════════════════════════════════ */
+function Login({dark,setDark,go,onAuth,T}){
+  const [email,setEmail]=useState('');const [pass,setPass]=useState('');const [show,setShow]=useState(false);
+  const [loading,setLoading]=useState(false);const [errs,setErrs]=useState({});
+  const submit=async()=>{
+    const e={};
+    if(!email.trim())e.email='Required';else if(!/\S+@\S+\.\S+/.test(email))e.email='Invalid email';
+    if(!pass)e.pass='Required';
+    setErrs(e);if(Object.keys(e).length)return;
+    setLoading(true);await new Promise(r=>setTimeout(r,600));
+    const users=DB.col('users');
+    const u=users.find(u=>u.email===email&&u.pass===pass);
+    if(u)onAuth(u);else{setErrs({pass:'No account found. Please sign up first.'});setLoading(false);}
+  };
+  return h(AuthWrap,{dark,setDark,back:'land',go,T},
+    h('div',{style:{width:'100%',maxWidth:400}},
+      h('div',{style:{background:T.surf,borderRadius:20,padding:'28px 22px',border:'1px solid '+T.brd}},
+        h('div',{style:{textAlign:'center',marginBottom:24}},
+          h('div',{style:{width:48,height:48,background:'linear-gradient(135deg,'+C.indigo+','+C.violet+')',borderRadius:13,display:'flex',alignItems:'center',justifyContent:'center',margin:'0 auto 14px'}},
+            h(Ic,{p:'M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z',s:20,c:'#fff'})
+          ),
+          h('h1',{style:{fontSize:20,fontWeight:700,color:T.text}},'Welcome back'),
+          h('p',{style:{fontSize:13,color:T.text2,marginTop:4}},'Sign in to Das SMS Ai')
+        ),
+        h(Inp,{label:'Email',type:'email',value:email,onChange:e=>setEmail(e.target.value),placeholder:'you@school.edu.gh',T,error:errs.email,onKeyDown:e=>e.key==='Enter'&&submit()}),
+        h('div',{style:{marginBottom:10}},
+          h('label',{style:{fontSize:12,fontWeight:600,color:T.text2,display:'block',marginBottom:5}},'Password'),
+          h('div',{style:{position:'relative'}},
+            h('input',{type:show?'text':'password',value:pass,onChange:e=>setPass(e.target.value),onKeyDown:e=>e.key==='Enter'&&submit(),placeholder:'Enter your password',style:{width:'100%',padding:'10px 44px 10px 12px',borderRadius:10,border:'1.5px solid '+(errs.pass?C.rose:T.inpB),fontSize:13,outline:'none',background:T.inp,color:T.text,fontFamily:'inherit',boxSizing:'border-box'},onFocus:e=>e.target.style.borderColor=C.indigo,onBlur:e=>e.target.style.borderColor=errs.pass?C.rose:T.inpB}),
+            h('button',{onClick:()=>setShow(s=>!s),style:{position:'absolute',right:10,top:'50%',transform:'translateY(-50%)',background:'none',border:'none',cursor:'pointer',color:T.text3,fontSize:11,fontWeight:600,fontFamily:'inherit'}},show?'Hide':'Show')
+          ),
+          errs.pass&&h('p',{style:{fontSize:11,color:C.rose,marginTop:3}},'⚠ '+errs.pass)
+        ),
+        h('div',{style:{marginBottom:18,textAlign:'right'}},
+          h('button',{style:{background:'none',border:'none',color:C.indigo,fontSize:12,cursor:'pointer',fontWeight:600,fontFamily:'inherit'}},'Forgot password?')
+        ),
+        h(Btn,{label:loading?'Signing in...':'Sign In',onClick:submit,color:C.indigo,full:true,loading}),
+        h('p',{style:{textAlign:'center',marginTop:18,fontSize:13,color:T.text2}},
+          'No account? ',
+          h('button',{onClick:()=>go('signup'),style:{background:'none',border:'none',color:C.indigo,fontWeight:600,cursor:'pointer',fontSize:13,fontFamily:'inherit'}},'Create one free')
+        )
+      )
+    )
+  );
+}
+
+/* ════════════════════════════════════════════════════════════
+   SIGNUP
+════════════════════════════════════════════════════════════ */
+function Signup({dark,setDark,go,onAuth,T}){
+  const [step,setStep]=useState(1);const [agreed,setAgreed]=useState(false);const [loading,setLoading]=useState(false);const [errs,setErrs]=useState({});
+  const [f,setF]=useState({name:'',email:'',phone:'',role:'School Admin',school:'',pass:'',confirm:''});
+  const set=(k,v)=>setF(x=>({...x,[k]:v}));
+  const pwS=pw=>{let s=0;if(pw.length>=6)s++;if(/[A-Z]/.test(pw))s++;if(/[0-9!@#$]/.test(pw))s++;return s;};
+  const sCols=[C.rose,C.amber,C.emerald];
+  const v1=()=>{const e={};if(!f.name.trim())e.name='Required';if(!f.email.trim())e.email='Required';else if(!/\S+@\S+\.\S+/.test(f.email))e.email='Invalid';if(!f.phone.trim())e.phone='Required';setErrs(e);return!Object.keys(e).length;};
+  const v2=()=>{const e={};if(!f.school.trim())e.school='Required';if(!f.pass)e.pass='Required';else if(f.pass.length<6)e.pass='Min 6 chars';if(f.pass!==f.confirm)e.confirm='Mismatch';if(!agreed)e.agree='Must agree';setErrs(e);return!Object.keys(e).length;};
+  const submit=async()=>{
+    if(!v2())return;setLoading(true);
+    await new Promise(r=>setTimeout(r,900));
+    const users=DB.col('users');const schools=DB.col('schools');
+    const isFirst=users.length===0;
+    const role=isFirst?'Super Admin':f.role;
+    const code=f.school.trim().split(' ').map(w=>w[0]).join('').toUpperCase().slice(0,4)||'SCH';
+    if(isFirst){
+      const ns={id:Date.now(),name:f.school,code,students:0,teachers:0,fees:0,paid:0,color:C.indigo,terms:[{l:'T1 25',f:0,c:0,s:0,i:0,o:0}]};
+      await DB.updateCol('schools',[...schools,ns]);
+    }
+    const nu={id:'U'+Date.now(),email:f.email,pass:f.pass,name:f.name,role,schoolCode:code,av:f.name.trim().split(' ').map(w=>w[0]).join('').slice(0,2).toUpperCase(),color:C.indigo,createdAt:today()};
+    await DB.updateCol('users',[...users,nu]);
+    onAuth(nu);
+  };
+  const s=pwS(f.pass);
+  return h(AuthWrap,{dark,setDark,back:step===1?'land':'signup',go,T},
+    h('div',{style:{width:'100%',maxWidth:400}},
+      h('div',{style:{display:'flex',alignItems:'center',justifyContent:'center',gap:6,marginBottom:22}},
+        [{n:1,l:'Details'},{n:2,l:'School'}].map((ps,i)=>h(Fragment,{key:ps.n},
+          h('div',{style:{display:'flex',flexDirection:'column',alignItems:'center',gap:4}},
+            h('div',{style:{width:30,height:30,borderRadius:'50%',background:step>=ps.n?'linear-gradient(135deg,'+C.indigo+','+C.violet+')':'transparent',border:'2px solid '+(step>=ps.n?C.indigo:T.brd),display:'flex',alignItems:'center',justifyContent:'center',fontSize:12,fontWeight:700,color:step>=ps.n?'#fff':T.text3}},step>ps.n?'✓':ps.n),
+            h('p',{style:{fontSize:10,fontWeight:500,color:step>=ps.n?C.indigoL:T.text3}},ps.l)
+          ),
+          i===0&&h('div',{style:{width:44,height:2,background:step>1?C.indigo:T.brd,margin:'0 8px 14px',borderRadius:2}})
+        ))
+      ),
+      h('div',{style:{background:T.surf,borderRadius:20,padding:'26px 22px',border:'1px solid '+T.brd}},
+        h('div',{style:{textAlign:'center',marginBottom:22}},
+          h('h1',{style:{fontSize:19,fontWeight:700,color:T.text}},step===1?'Create your account':'Set up your school'),
+          h('p',{style:{fontSize:13,color:T.text2,marginTop:4}},step===1?'Join Das SMS Ai':'Your school will be created instantly')
+        ),
+        step===1?h(Fragment,null,
+          h(Inp,{label:'Full Name',value:f.name,onChange:e=>set('name',e.target.value),placeholder:'Kwame Mensah',T,error:errs.name}),
+          h(Inp,{label:'Email',type:'email',value:f.email,onChange:e=>set('email',e.target.value),placeholder:'you@school.edu.gh',T,error:errs.email}),
+          h(Inp,{label:'Phone',type:'tel',value:f.phone,onChange:e=>set('phone',e.target.value),placeholder:'+233 XX XXX XXXX',T,error:errs.phone}),
+          h(Sel,{label:'Role',value:f.role,onChange:e=>set('role',e.target.value),options:['Super Admin','School Admin','Teacher','Student','Parent'],T}),
+          h(Btn,{label:'Continue',onClick:()=>{if(v1())setStep(2);},color:C.indigo,full:true})
+        ):h(Fragment,null,
+          h(Inp,{label:'School Name',value:f.school,onChange:e=>set('school',e.target.value),placeholder:'e.g. Accra International School',T,error:errs.school,hint:'A school record will be created for you'}),
+          h(Inp,{label:'Create Password',type:'password',value:f.pass,onChange:e=>set('pass',e.target.value),placeholder:'Min 6 characters',T,error:errs.pass}),
+          f.pass&&h('div',{style:{marginBottom:14,marginTop:-8}},
+            h('div',{style:{display:'flex',gap:4}},
+              [0,1,2].map(i=>h('div',{key:i,style:{flex:1,height:3,borderRadius:2,background:i<s?sCols[s-1]:T.brd}}))
+            ),
+            h('p',{style:{fontSize:11,color:s>0?sCols[s-1]:T.text3,marginTop:3}},['','Weak','Fair','Strong'][s]||'')
+          ),
+          h(Inp,{label:'Confirm Password',type:'password',value:f.confirm,onChange:e=>set('confirm',e.target.value),placeholder:'Re-enter password',T,error:errs.confirm}),
+          h('label',{style:{display:'flex',alignItems:'flex-start',gap:9,marginBottom:14,cursor:'pointer'}},
+            h('input',{type:'checkbox',checked:agreed,onChange:e=>setAgreed(e.target.checked),style:{marginTop:2,accentColor:C.indigo,width:15,height:15,flexShrink:0}}),
+            h('span',{style:{fontSize:13,color:T.text2}},'I agree to the ',h('span',{style:{color:C.indigo,fontWeight:600}},'Terms'),' & ',h('span',{style:{color:C.indigo,fontWeight:600}},'Privacy Policy'))
+          ),
+          errs.agree&&h('p',{style:{fontSize:11,color:C.rose,marginBottom:12}},'⚠ '+errs.agree),
+          h(Btn,{label:loading?'Creating...':'Create Account',onClick:submit,color:C.emerald,full:true,loading})
+        ),
+        h('p',{style:{textAlign:'center',marginTop:16,fontSize:13,color:T.text2}},
+          'Already have an account? ',
+          h('button',{onClick:()=>go('login'),style:{background:'none',border:'none',color:C.indigo,fontWeight:600,cursor:'pointer',fontSize:13,fontFamily:'inherit'}},'Sign in')
+        )
+      )
+    )
+  );
+}
+
+/* ════════════════════════════════════════════════════════════
+   SHELL
+════════════════════════════════════════════════════════════ */
+function Shell({dark,setDark,user,onLogout,T}){
+  const mob=useW()<680;
+  const [page,setPage]=useState('dash');
+  const [school,setSchool]=useState(()=>DB.col('schools')[0]||{id:1,name:'My School',code:'SCH',students:0,teachers:0,fees:0,paid:0,color:C.indigo,terms:[{l:'T1 25',f:0,c:0,s:0,i:0,o:0}]});
+  const [sideOpen,setSide]=useState(false);
+  const [toast,setToast]=useState(null);
+  const navItems=NAV_ITEMS[user?.role]||NAV_ITEMS['Super Admin'];
+  const pageTitle=navItems.find(([id])=>id===page)?.[1]||'Dashboard';
+  const schools=DB.col('schools');
+  const pages={dash:PDash,intel:PIntel,schools:PSchools,students:PStudents,attendance:PAttendance,classtest:PClassTest,projects:PProjects,sba:PSBA,fees:PFees,loans:PLoans,hw:PHW,class:PClass,reports:PReports,exams:PExams,transfers:PTransfers};
+  const Comp=pages[page]||PDash;
+  const props={T,dark,school,setSchool,user,setPage,mob,toast:msg=>setToast(msg)};
+
+  return h('div',{style:{display:'flex',height:'100vh',fontFamily:'inherit',background:T.bg,color:T.text,overflow:'hidden'}},
+    /* overlay */
+    mob&&sideOpen&&h('div',{onClick:()=>setSide(false),style:{position:'fixed',inset:0,background:'rgba(0,0,0,.65)',zIndex:49}}),
+
+    /* sidebar */
+    h('aside',{style:{width:220,background:dark?'#060a1e':'linear-gradient(160deg,'+C.indigo+','+C.violet+')',display:'flex',flexDirection:'column',flexShrink:0,zIndex:50,position:mob?'fixed':'relative',left:mob?(sideOpen?'0':'-220px'):'0',top:mob?0:undefined,bottom:mob?0:undefined,height:mob?'100vh':'auto',transition:mob?'left .28s cubic-bezier(.4,0,.2,1)':undefined}},
+      h('div',{style:{padding:'14px 12px 10px',borderBottom:'1px solid rgba(255,255,255,.1)'}},h(Logo)),
+      h('div',{style:{padding:'10px 10px 6px'}},
+        h('div',{style:{background:'rgba(255,255,255,.1)',border:'1px solid rgba(255,255,255,.15)',borderRadius:10,padding:'9px 10px',display:'flex',alignItems:'center',gap:8}},
+          h(Av,{i:user?.av||'U',color:'rgba(255,255,255,.2)',size:28}),
+          h('div',{style:{minWidth:0}},
+            h('p',{style:{fontSize:12,fontWeight:700,color:'#fff',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}},user?.name||'User'),
+            h('p',{style:{fontSize:10,color:'rgba(255,255,255,.5)',marginTop:1}},user?.role)
+          )
+        )
+      ),
+      schools.length>0&&h('div',{style:{padding:'4px 8px 6px'}},
+        h('select',{value:school.id,onChange:e=>setSchool(schools.find(s=>s.id===+e.target.value)||schools[0]),style:{width:'100%',padding:'7px 8px',borderRadius:8,border:'1px solid rgba(255,255,255,.18)',fontSize:11,background:'rgba(255,255,255,.1)',color:'#fff',outline:'none',fontFamily:'inherit'}},
+          schools.map(s=>h('option',{key:s.id,value:s.id,style:{background:'#060a1e'}},s.code+' - '+s.name.slice(0,22)))
+        )
+      ),
+      h('nav',{style:{flex:1,overflowY:'auto',padding:'4px 6px'}},
+        navItems.map(([id,label])=>{
+          const act=page===id;
+          return h('button',{key:id,onClick:()=>{setPage(id);setSide(false);},style:{width:'100%',display:'flex',alignItems:'center',gap:9,padding:'9px 10px',borderRadius:10,border:'none',background:act?'rgba(255,255,255,.18)':'transparent',color:act?'#fff':'rgba(255,255,255,.5)',fontSize:12,cursor:'pointer',fontWeight:act?700:400,marginBottom:1,textAlign:'left',fontFamily:'inherit'}},
+            h(Ic,{p:IC[id]||IC.dash,s:15,c:act?'#fff':'rgba(255,255,255,.45)'}),
+            label,
+            id==='loans'&&h('span',{style:{marginLeft:'auto',background:C.rose,color:'#fff',fontSize:9,fontWeight:700,padding:'2px 6px',borderRadius:8}},DB.col('loans').filter(l=>l.status==='Pending').length||'')
+          );
+        })
+      ),
+      h('div',{style:{padding:'8px 8px 16px',borderTop:'1px solid rgba(255,255,255,.08)',display:'flex',gap:6}},
+        h('button',{onClick:()=>setDark(d=>!d),style:{flex:1,padding:'8px 6px',borderRadius:9,border:'1px solid rgba(255,255,255,.15)',background:'rgba(255,255,255,.08)',color:'rgba(255,255,255,.65)',fontSize:11,cursor:'pointer',display:'flex',alignItems:'center',justifyContent:'center',gap:5,fontFamily:'inherit'}},
+          h(Ic,{p:dark?IC.sun:IC.moon,s:13,c:'rgba(255,255,255,.65)'}),dark?'Light':'Dark'),
+        h('button',{onClick:onLogout,style:{flex:1,padding:'8px 6px',borderRadius:9,border:'1px solid rgba(225,29,72,.3)',background:'rgba(225,29,72,.1)',color:'#fca5a5',fontSize:11,cursor:'pointer',display:'flex',alignItems:'center',justifyContent:'center',gap:5,fontFamily:'inherit'}},
+          h(Ic,{p:IC.logout,s:13,c:'#fca5a5'}),'Logout')
+      )
+    ),
+
+    /* main */
+    h('div',{style:{flex:1,display:'flex',flexDirection:'column',overflow:'hidden',minWidth:0}},
+      /* header */
+      h('header',{style:{height:52,background:T.nav,borderBottom:'1px solid '+T.navB,display:'flex',alignItems:'center',justifyContent:'space-between',padding:'0 14px',flexShrink:0}},
+        h('div',{style:{display:'flex',alignItems:'center',gap:10}},
+          h('button',{onClick:()=>setSide(o=>!o),style:{background:'none',border:'none',cursor:'pointer',padding:4,fontFamily:'inherit'}},
+            h(Ic,{p:sideOpen?IC.close:IC.menu,s:19,c:T.text2})
+          ),
+          h('div',null,
+            h('p',{style:{fontSize:14,fontWeight:700,color:T.text,letterSpacing:-0.2}},pageTitle),
+            !mob&&h('p',{style:{fontSize:11,color:T.text2}},school.name)
+          )
+        ),
+        h('div',{style:{display:'flex',alignItems:'center',gap:8}},
+          !mob&&h('button',{onClick:()=>setDark(d=>!d),style:{background:T.tag,border:'1px solid '+T.brd,borderRadius:8,width:32,height:32,display:'flex',alignItems:'center',justifyContent:'center',cursor:'pointer',fontFamily:'inherit'}},
+            h(Ic,{p:dark?IC.sun:IC.moon,s:14,c:T.text2})
+          ),
+          h('div',{style:{display:'flex',alignItems:'center',gap:7,background:T.tag,border:'1px solid '+T.brd,borderRadius:10,padding:'5px 10px 5px 5px',cursor:'pointer'}},
+            h(Av,{i:user?.av||'U',color:user?.color||C.indigo,size:26}),
+            !mob&&h('p',{style:{fontSize:12,fontWeight:600,color:T.text}},user?.name?.split(' ')[0])
+          )
+        )
+      ),
+      /* content */
+      h('main',{style:{flex:1,overflowY:'auto',padding:mob?'12px 12px 80px':'18px'}},
+        h(Comp,props)
+      ),
+      /* mobile tab bar */
+      mob&&h('div',{style:{position:'fixed',bottom:0,left:0,right:0,height:60,background:T.nav,borderTop:'1px solid '+T.navB,display:'flex',alignItems:'center',justifyContent:'space-around',zIndex:30}},
+        navItems.slice(0,4).map(([id,label])=>{
+          const act=page===id;
+          return h('button',{key:id,onClick:()=>setPage(id),style:{display:'flex',flexDirection:'column',alignItems:'center',gap:2,padding:'4px 8px',border:'none',background:'transparent',cursor:'pointer',flex:1,fontFamily:'inherit'}},
+            h('div',{style:{width:28,height:28,borderRadius:8,background:act?C.indigoDim:'transparent',display:'flex',alignItems:'center',justifyContent:'center'}},
+              h(Ic,{p:IC[id]||IC.dash,s:16,c:act?C.indigoL:T.text3})
+            ),
+            h('p',{style:{fontSize:9,color:act?C.indigoL:T.text3,fontWeight:act?600:400,overflow:'hidden',textOverflow:'ellipsis',width:'100%',textAlign:'center',whiteSpace:'nowrap'}},label.split(' ')[0])
+          );
+        }),
+        h('button',{onClick:()=>setSide(o=>!o),style:{display:'flex',flexDirection:'column',alignItems:'center',gap:2,padding:'4px 8px',border:'none',background:'transparent',cursor:'pointer',flex:1,fontFamily:'inherit'}},
+          h('div',{style:{width:28,height:28,borderRadius:8,background:sideOpen?C.indigoDim:'transparent',display:'flex',alignItems:'center',justifyContent:'center'}},
+            h(Ic,{p:IC.menu,s:16,c:sideOpen?C.indigoL:T.text3})
+          ),
+          h('p',{style:{fontSize:9,color:sideOpen?C.indigoL:T.text3}},'More')
+        )
+      )
+    ),
+    toast&&h(Toast,{msg:toast,onDone:()=>setToast(null)})
+  );
+}
+
+/* ════════════════════════════════════════════════════════════
+   PAGES — placeholders that delegate to full implementations
+════════════════════════════════════════════════════════════ */
+
+/* Each page is self-contained. Paste full page code here or use the
+   implementations from the React artifact. Below are functional stubs
+   that render the real UI for the most critical pages. */
+
+function PageShell({T,title,subtitle,children}){
+  return h('div',null,
+    h('div',{style:{marginBottom:14}},
+      h('h2',{style:{fontSize:16,fontWeight:700,color:T.text}},title),
+      subtitle&&h('p',{style:{fontSize:12,color:T.text2,marginTop:2}},subtitle)
+    ),
+    children
+  );
+}
+
+function PDash({T,school,setPage,user}){
+  const role=user?.role||'Super Admin';
+  const students=getStudents();
+  const loans=getLoans();
+  const isStu=role==='Student',isPar=role==='Parent',isTch=role==='Teacher';
+  const stats=isStu?[['Grade','B+',C.emerald],['Attendance','94%',C.indigo],['Fees Due','GHS 400',C.rose],['HW Due','2',C.amber]]
+    :isPar?[['Child Grade','B+',C.emerald],['Fees Due','GHS 400',C.rose],['Attendance','94%',C.indigo],['Loans',loans.filter(l=>l.status==='Pending').length,C.amber]]
+    :isTch?[['Students',students.length,C.indigo],['Pending SBA','3',C.amber],['Tests','2',C.violet],['Projects','1',C.rose]]
+    :[[students.length,'Students',C.indigo],[school.teachers||0,'Teachers',C.violet],[fmtG(school.paid||0),'Collected',C.emerald],[fmtG((school.fees||0)-(school.paid||0)),'Outstanding',C.rose]];
+
+  const navLinks=isStu?[['AI Classroom','class',C.indigo],['Exams','exams',C.violet]]
+    :isPar?[['Pay Fees','fees',C.emerald],['Financial Aid','loans',C.indigo]]
+    :isTch?[['Attendance','attendance',C.sky],['SBA Marks','sba',C.amber],['AI Classroom','class',C.indigo]]
+    :[['Attendance','attendance',C.sky],['SBA Marks','sba',C.amber],['Fees','fees',C.emerald],['Reports','reports',C.rose],['AI Classroom','class',C.indigo],['Intelligence','intel',C.violet]];
+
+  return h('div',null,
+    h('div',{style:{display:'flex',alignItems:'center',gap:12,marginBottom:14,padding:'12px 14px',background:T.surf,border:'1px solid '+T.brd,borderRadius:14}},
+      h('div',{style:{width:40,height:40,borderRadius:11,background:'linear-gradient(135deg,'+school.color+','+school.color+'99)',display:'flex',alignItems:'center',justifyContent:'center',color:'#fff',fontWeight:800,fontSize:13,flexShrink:0}},school.code||'SCH'),
+      h('div',{style:{flex:1,minWidth:0}},
+        h('p',{style:{fontSize:14,fontWeight:700,color:T.text,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}},school.name||'My School'),
+        h('p',{style:{fontSize:11,color:T.text2,marginTop:1}},role+' · Term 2, 2025')
+      ),
+      h(Tag,{label:'Live',color:C.emerald,bg:C.emeraldDim,dot:true})
+    ),
+    h('div',{style:{display:'grid',gridTemplateColumns:'repeat(2,1fr)',gap:10,marginBottom:14}},
+      stats.map(([l,v,c])=>h(SC,{key:l,label:isStu||isPar?l:v,value:isStu||isPar?v:l,color:c,T}))
+    ),
+    h(Card,{T,title:'Quick Actions',mb:14},
+      h('div',{style:{display:'grid',gridTemplateColumns:'repeat('+Math.min(navLinks.length,3)+',1fr)',gap:8}},
+        navLinks.map(([l,p,c])=>h('button',{key:p,onClick:()=>setPage(p),style:{background:c+'10',color:c,border:'1px solid '+c+'22',borderRadius:11,padding:'12px 8px',fontSize:12,cursor:'pointer',fontWeight:700,textAlign:'center',display:'flex',flexDirection:'column',alignItems:'center',gap:6,fontFamily:'inherit'}},
+          h(Ic,{p:IC[p]||IC.dash,s:18,c}),l
+        ))
+      )
+    ),
+    !isStu&&!isPar&&h(Card,{T,title:'Fee Collection',mb:14},
+      h(PBar,{p:pct(school.paid||0,school.fees||1),color:C.emerald,T,label:pct(school.paid||0,school.fees||1)+'% collected'}),
+      h('div',{style:{display:'flex',justifyContent:'space-between',marginTop:8,fontSize:12,color:T.text2}},
+        h('span',null,fmtG(school.paid||0)+' collected'),
+        h('span',{style:{color:C.rose}},fmtG((school.fees||0)-(school.paid||0))+' outstanding')
+      )
+    ),
+    h(Card,{T,title:'Recent Activity',mb:0},
+      [
+        {t:'Attendance marked today',c:C.sky,m:'10m',ic:IC.attendance},
+        {t:'SBA scores saved — Mathematics',c:C.amber,m:'1h',ic:IC.sba},
+        {t:'Payment received via MoMo',c:C.emerald,m:'2h',ic:IC.fees},
+        {t:'New student enrolled',c:C.indigo,m:'3h',ic:IC.students},
+        {t:'Loan request submitted',c:C.rose,m:'5h',ic:IC.loans},
+      ].map((a,i)=>h('div',{key:i,style:{display:'flex',gap:10,padding:'9px 0',borderBottom:i<4?'1px solid '+T.brd:'none',alignItems:'center'}},
+        h('div',{style:{width:28,height:28,borderRadius:8,background:a.c+'12',display:'flex',alignItems:'center',justifyContent:'center',flexShrink:0}},h(Ic,{p:a.ic,s:13,c:a.c})),
+        h('p',{style:{fontSize:13,color:T.text,flex:1,lineHeight:1.4}},a.t),
+        h('p',{style:{fontSize:11,color:T.text3,flexShrink:0}},a.m+' ago')
+      ))
+    )
+  );
+}
+
+function PSchools({T,school,setSchool,toast}){
+  const [schools,setSchools]=useState(DB.col('schools'));
+  const [open,setOpen]=useState(false);
+  const [f,setF]=useState({name:'',code:'',color:C.indigo});
+  const save=async upd=>{setSchools(upd);await DB.updateCol('schools',upd);};
+  return h(PageShell,{T,title:'Schools ('+schools.length+')',subtitle:'Manage school network'},
+    h('div',{style:{display:'flex',justifyContent:'flex-end',marginBottom:12}},h(Btn,{label:'Add School',onClick:()=>setOpen(true),color:C.indigo,icon:IC.plus})),
+    schools.map(s=>h('div',{key:s.id,onClick:()=>setSchool(s),style:{background:T.surf,border:'2px solid '+(school.id===s.id?s.color:T.brd),borderRadius:16,padding:16,marginBottom:12,cursor:'pointer'}},
+      h('div',{style:{display:'flex',alignItems:'center',gap:12,marginBottom:14}},
+        h('div',{style:{width:44,height:44,borderRadius:12,background:'linear-gradient(135deg,'+s.color+','+s.color+'99)',display:'flex',alignItems:'center',justifyContent:'center',color:'#fff',fontWeight:800,fontSize:14,flexShrink:0}},s.code),
+        h('div',{style:{flex:1,minWidth:0}},
+          h('p',{style:{fontWeight:700,fontSize:14,color:T.text,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}},s.name),
+          h('p',{style:{fontSize:11,color:T.text2,marginTop:2}},'ID: SCH-00'+s.id)
+        ),
+        school.id===s.id&&h(Tag,{label:'Active',color:s.color,bg:s.color+'15',dot:true})
+      ),
+      h('div',{style:{display:'grid',gridTemplateColumns:'repeat(3,1fr)',gap:8}},
+        [[s.students,'Students'],[s.teachers,'Teachers'],[fmtG(s.fees||0),'Fees']].map(([v,l])=>h('div',{key:l,style:{background:T.surf2,borderRadius:10,padding:'10px 8px',textAlign:'center'}},
+          h('p',{style:{fontSize:15,fontWeight:700,color:T.text}},v),
+          h('p',{style:{fontSize:10,color:T.text3,marginTop:2}},l)
+        ))
+      ),
+      h('div',{style:{marginTop:10}},h(PBar,{p:pct(s.paid||0,s.fees||1),color:C.emerald,T,slim:true}),h('p',{style:{fontSize:11,color:T.text2,marginTop:3}},pct(s.paid||0,s.fees||1)+'% fees collected'))
+    )),
+    open&&h(Sheet,{title:'Add New School',onClose:()=>setOpen(false),T},
+      h(Inp,{label:'School Name',value:f.name,onChange:e=>setF(x=>({...x,name:e.target.value})),placeholder:'e.g. Takoradi Model School',T}),
+      h(Inp,{label:'School Code (3-4 letters)',value:f.code,onChange:e=>setF(x=>({...x,code:e.target.value.toUpperCase().slice(0,4)})),placeholder:'TMS',T}),
+      h('div',{style:{marginBottom:16}},
+        h('label',{style:{fontSize:12,fontWeight:600,color:T.text2,display:'block',marginBottom:8}},'Brand Color'),
+        h('div',{style:{display:'flex',gap:10,flexWrap:'wrap'}},
+          [C.indigo,C.emerald,C.violet,C.rose,C.sky,C.amber].map(c=>h('div',{key:c,onClick:()=>setF(x=>({...x,color:c})),style:{width:32,height:32,borderRadius:'50%',background:c,cursor:'pointer',border:'3px solid '+(f.color===c?'#fff':'transparent'),outline:f.color===c?'2px solid '+c:'none'}}))
+        )
+      ),
+      h(Btn,{label:'Add School',onClick:async()=>{if(f.name&&f.code){const ns={id:Date.now(),name:f.name,code:f.code,color:f.color,students:0,teachers:0,fees:0,paid:0,terms:[{l:'T1 25',f:0,c:0,s:0,i:0,o:0}]};const upd=[...schools,ns];await save(upd);setOpen(false);toast('School added');}},color:C.indigo,full:true})
+    )
+  );
+}
+
+function PStudents({T,school,toast}){
+  const [students,setStudents]=useState(getStudents());
+  const [search,setSearch]=useState('');const [open,setOpen]=useState(false);const [view,setView]=useState(null);const [editMode,setEditMode]=useState(false);
+  const [passport,setPassport]=useState(null);
+  const [f,setF]=useState({name:'',cls:CLASSES[0],fees:1200,phone:'',parent:'',gender:'Male',dob:'',address:'',nationality:'Ghanaian'});
+  const filtered=students.filter(s=>s.name.toLowerCase().includes(search.toLowerCase())||s.id.toLowerCase().includes(search.toLowerCase())||((s.cls||'').toLowerCase().includes(search.toLowerCase())));
+  const saveStudents=async upd=>{setStudents(upd);await DB.updateCol('students',upd);};
+
+  const enroll=async()=>{
+    if(!f.name.trim())return;
+    const colors=[C.indigo,C.emerald,C.violet,C.rose,C.sky,C.amber];
+    const ns={id:'S'+String(Date.now()).slice(-6),name:f.name,cls:f.cls,fees:f.fees,paid:0,av:f.name.trim().split(' ').map(w=>w[0]).join('').slice(0,2).toUpperCase(),color:colors[students.length%colors.length],parent:f.parent,phone:f.phone,gender:f.gender,dob:f.dob,address:f.address,nationality:f.nationality,transfer:false,schoolCode:school.code||'SCH',createdAt:today(),passport:passport||null};
+    await saveStudents([...students,ns]);
+    setOpen(false);setPassport(null);setF({name:'',cls:CLASSES[0],fees:1200,phone:'',parent:'',gender:'Male',dob:'',address:'',nationality:'Ghanaian'});
+    toast('Student enrolled — ID: '+ns.id);
+  };
+
+  const updatePassport=async b64=>{if(!view)return;const upd=students.map(s=>s.id===view.id?{...s,passport:b64}:s);await saveStudents(upd);setView(v=>({...v,passport:b64}));toast('Photo updated');};
+  const saveEdit=async updated=>{const upd=students.map(s=>s.id===updated.id?updated:s);await saveStudents(upd);setView(updated);setEditMode(false);toast('Profile updated');};
+
+  return h('div',null,
+    h('div',{style:{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:12,gap:8}},
+      h('div',null,h('h2',{style:{fontSize:16,fontWeight:700,color:T.text}},'Students'),h('p',{style:{fontSize:12,color:T.text2,marginTop:2}},filtered.length+' of '+students.length)),
+      h(Btn,{label:'Enroll',onClick:()=>setOpen(true),color:C.indigo,sm:true,icon:IC.plus})
+    ),
+    h('div',{style:{position:'relative',marginBottom:12}},
+      h('div',{style:{position:'absolute',left:10,top:'50%',transform:'translateY(-50%)'}},h(Ic,{p:IC.search,s:15,c:T.text3})),
+      h('input',{value:search,onChange:e=>setSearch(e.target.value),placeholder:'Search by name, ID or class...',style:{width:'100%',padding:'10px 12px 10px 34px',borderRadius:10,border:'1px solid '+T.brd,fontSize:13,outline:'none',background:T.inp,color:T.text,boxSizing:'border-box',fontFamily:'inherit'},onFocus:e=>e.target.style.borderColor=C.indigo,onBlur:e=>e.target.style.borderColor=T.brd})
+    ),
+    filtered.length===0&&h('p',{style:{textAlign:'center',color:T.text3,padding:'40px 0',fontSize:13}},'No students found.'),
+    filtered.map(s=>{const b=s.fees-s.paid;return h('div',{key:s.id,onClick:()=>{setView(s);setEditMode(false);},style:{background:T.surf,border:'1px solid '+T.brd,borderRadius:14,padding:14,marginBottom:10,cursor:'pointer'}},
+      h('div',{style:{display:'flex',alignItems:'center',gap:10,marginBottom:10}},
+        h(PassportPhoto,{src:s.passport,av:s.av,color:s.color,size:44}),
+        h('div',{style:{flex:1,minWidth:0}},
+          h('div',{style:{display:'flex',alignItems:'center',gap:6,flexWrap:'wrap'}},
+            h('p',{style:{fontWeight:700,color:T.text,fontSize:14}},s.name),
+            s.transfer&&h(Tag,{label:'Transfer',color:C.amber,bg:C.amberDim})
+          ),
+          h('p',{style:{fontSize:11,color:T.text2,marginTop:1}},s.cls+' · '+s.id)
+        ),
+        h(Tag,{label:b===0?'Paid':'Owing',color:b===0?C.emerald:C.rose,bg:b===0?C.emeraldDim:C.roseDim})
+      ),
+      h(PBar,{p:pct(s.paid,s.fees||1),color:C.emerald,T,slim:true}),
+      h('div',{style:{display:'grid',gridTemplateColumns:'repeat(3,1fr)',gap:6,marginTop:8}},
+        [['Fees','GHS '+s.fees,T.text2],['Paid','GHS '+s.paid,C.emerald],['Due','GHS '+b,b>0?C.rose:C.emerald]].map(([l,v,c])=>h('div',{key:l,style:{textAlign:'center'}},h('p',{style:{fontSize:10,color:T.text3}},l),h('p',{style:{fontSize:12,fontWeight:700,color:c,marginTop:2}},v)))
+      )
+    );}),
+
+    /* Enroll Sheet */
+    open&&h(Sheet,{title:'Enroll New Student',onClose:()=>{setOpen(false);setPassport(null);},T},
+      h('div',{style:{display:'flex',flexDirection:'column',alignItems:'center',gap:10,marginBottom:18,padding:16,background:T.surf2,borderRadius:12}},
+        h(PassportPhoto,{src:passport,av:f.name?f.name.split(' ').map(w=>w[0]).join('').slice(0,2).toUpperCase():'ST',color:C.indigo,size:80,editable:true,onChange:setPassport}),
+        h('p',{style:{fontSize:12,color:T.text2}},'Tap camera icon to upload passport photo')
+      ),
+      h(Inp,{label:'Full Name',value:f.name,onChange:e=>setF(x=>({...x,name:e.target.value})),placeholder:'Student full name',T}),
+      h('div',{style:{display:'grid',gridTemplateColumns:'1fr 1fr',gap:8}},
+        h(Sel,{label:'Class',value:f.cls,onChange:e=>setF(x=>({...x,cls:e.target.value})),options:CLASSES,T}),
+        h(Sel,{label:'Gender',value:f.gender,onChange:e=>setF(x=>({...x,gender:e.target.value})),options:['Male','Female'],T})
+      ),
+      h('div',{style:{display:'grid',gridTemplateColumns:'1fr 1fr',gap:8}},
+        h(Inp,{label:'Date of Birth',type:'date',value:f.dob,onChange:e=>setF(x=>({...x,dob:e.target.value})),T}),
+        h(Inp,{label:'Nationality',value:f.nationality,onChange:e=>setF(x=>({...x,nationality:e.target.value})),placeholder:'Ghanaian',T})
+      ),
+      h(Inp,{label:'Home Address',value:f.address,onChange:e=>setF(x=>({...x,address:e.target.value})),placeholder:'e.g. Accra, Greater Accra',T}),
+      h('div',{style:{display:'grid',gridTemplateColumns:'1fr 1fr',gap:8}},
+        h(Inp,{label:'Term Fees (GHS)',type:'number',value:f.fees,onChange:e=>setF(x=>({...x,fees:+e.target.value})),T}),
+        h(Inp,{label:'Parent Phone',type:'tel',value:f.phone,onChange:e=>setF(x=>({...x,phone:e.target.value})),placeholder:'+233 XX XXX XXXX',T})
+      ),
+      h(Inp,{label:'Parent / Guardian Name',value:f.parent,onChange:e=>setF(x=>({...x,parent:e.target.value})),placeholder:'Parent full name',T}),
+      h(Btn,{label:'Enroll Student',onClick:enroll,color:C.emerald,full:true})
+    ),
+
+    /* Profile Sheet */
+    view&&h(Sheet,{title:editMode?'Edit Profile':'Student Profile',onClose:()=>{setView(null);setEditMode(false);},T},
+      !editMode?h('div',null,
+        /* ID Card */
+        h('div',{style:{borderRadius:16,overflow:'hidden',border:'1.5px solid '+C.indigo+'40',background:T.mode==='dark'?'#0d1a35':'#fff',marginBottom:16}},
+          h('div',{style:{background:'linear-gradient(135deg,'+C.indigo+','+C.violet+')',padding:'14px 16px',display:'flex',alignItems:'center',justifyContent:'space-between'}},
+            h('div',null,
+              h('p',{style:{fontSize:13,fontWeight:800,color:'#fff',letterSpacing:-0.3}},school.name||'My School'),
+              h('p',{style:{fontSize:10,color:'rgba(255,255,255,.65)',marginTop:2,letterSpacing:1}},'STUDENT IDENTITY CARD')
+            ),
+            h(Logo)
+          ),
+          h('div',{style:{padding:'18px 16px 16px',display:'flex',gap:14,alignItems:'flex-start'}},
+            h('div',{style:{flexShrink:0}},h(PassportPhoto,{src:view.passport,av:view.av,color:view.color,size:80})),
+            h('div',{style:{flex:1,minWidth:0}},
+              h('p',{style:{fontSize:15,fontWeight:800,color:T.text,letterSpacing:-0.3,lineHeight:1.2}},view.name),
+              h('p',{style:{fontSize:11,color:T.text2,marginTop:3}},view.cls),
+              h('div',{style:{marginTop:10,display:'flex',flexDirection:'column',gap:5}},
+                [['Student ID',view.id],['Gender',view.gender||'—'],['D.O.B',view.dob||'—']].map(([l,v])=>h('div',{key:l,style:{display:'flex',gap:6,alignItems:'center'}},
+                  h('p',{style:{fontSize:10,color:T.text3,width:64,flexShrink:0}},l),
+                  h('p',{style:{fontSize:11,fontWeight:600,color:T.text}},v)
+                ))
+              )
+            )
+          ),
+          h('div',{style:{background:T.mode==='dark'?'rgba(255,255,255,.04)':'rgba(79,70,229,.04)',borderTop:'1px solid '+T.brd,padding:'9px 16px',display:'flex',justifyContent:'space-between',alignItems:'center'}},
+            h('div',{style:{display:'flex',gap:2}},
+              Array.from({length:28}).map((_,i)=>h('div',{key:i,style:{width:i%3===0?3:1,height:i%5===0?22:14,background:T.mode==='dark'?'rgba(255,255,255,.25)':C.indigo+'60',borderRadius:1}}))
+            ),
+            h('p',{style:{fontSize:9,color:T.text3,letterSpacing:.5,fontWeight:600}},(school.code||'SCH')+'-'+view.id)
+          )
+        ),
+        /* photo update */
+        h('div',{style:{display:'flex',justifyContent:'center',marginBottom:14}},
+          h('div',{style:{display:'flex',alignItems:'center',gap:10,background:T.surf2,borderRadius:12,padding:'10px 16px'}},
+            h(PassportPhoto,{src:view.passport,av:view.av,color:view.color,size:50,editable:true,onChange:updatePassport}),
+            h('div',null,h('p',{style:{fontSize:13,fontWeight:600,color:T.text}},'Passport Photo'),h('p',{style:{fontSize:11,color:T.text2}},'Tap camera to change'))
+          )
+        ),
+        /* details */
+        h(Card,{T,mb:12,title:'Personal Details',p:0},
+          [['Full Name',view.name],['Student ID',view.id],['Class',view.cls],['Gender',view.gender||'—'],['Date of Birth',view.dob||'—'],['Nationality',view.nationality||'—'],['Address',view.address||'—'],['Enrolled',view.createdAt||'—']].map(([l,v],i,arr)=>h('div',{key:l,style:{display:'flex',justifyContent:'space-between',alignItems:'center',padding:'10px 14px',borderBottom:i<arr.length-1?'1px solid '+T.brd:'none',gap:10}},
+            h('span',{style:{fontSize:12,color:T.text2,flexShrink:0}},l),
+            h('span',{style:{fontSize:13,fontWeight:600,color:T.text,textAlign:'right'}},v)
+          ))
+        ),
+        h(Card,{T,mb:12,title:'Guardian Details',p:0},
+          [['Parent/Guardian',view.parent||'—'],['Phone',view.phone||'—']].map(([l,v],i,arr)=>h('div',{key:l,style:{display:'flex',justifyContent:'space-between',padding:'10px 14px',borderBottom:i<arr.length-1?'1px solid '+T.brd:'none'}},
+            h('span',{style:{fontSize:12,color:T.text2}},l),h('span',{style:{fontSize:13,fontWeight:600,color:T.text}},v)
+          ))
+        ),
+        h(Card,{T,mb:14,title:'Fee Summary',p:0},
+          [['Total Fees','GHS '+view.fees,T.text],['Paid','GHS '+view.paid,C.emerald],['Balance','GHS '+(view.fees-view.paid),(view.fees-view.paid)>0?C.rose:C.emerald]].map(([l,v,c],i,arr)=>h('div',{key:l,style:{display:'flex',justifyContent:'space-between',padding:'10px 14px',borderBottom:i<arr.length-1?'1px solid '+T.brd:'none'}},
+            h('span',{style:{fontSize:12,color:T.text2}},l),h('span',{style:{fontSize:13,fontWeight:700,color:c}},v)
+          )),
+          h('div',{style:{padding:'10px 14px'}},h(PBar,{p:pct(view.paid,view.fees||1),color:C.emerald,T,label:'Payment progress — '+pct(view.paid,view.fees||1)+'%'}))
+        ),
+        h(Btn,{label:'Edit Profile',onClick:()=>setEditMode(true),color:C.indigo,full:true,outline:true})
+      ):h(EditProfileForm,{s:view,T,onSave:saveEdit,onCancel:()=>setEditMode(false)})
+    )
+  );
+}
+
+function EditProfileForm({s,T,onSave,onCancel}){
+  const [f,setF]=useState({...s});
+  return h('div',null,
+    h('div',{style:{display:'flex',flexDirection:'column',alignItems:'center',gap:10,marginBottom:18,padding:16,background:T.surf2,borderRadius:12}},
+      h(PassportPhoto,{src:f.passport,av:f.av,color:f.color,size:80,editable:true,onChange:b64=>setF(x=>({...x,passport:b64}))}),
+      h('p',{style:{fontSize:12,color:T.text2}},'Tap camera to update photo')
+    ),
+    h(Inp,{label:'Full Name',value:f.name,onChange:e=>setF(x=>({...x,name:e.target.value})),T}),
+    h('div',{style:{display:'grid',gridTemplateColumns:'1fr 1fr',gap:8}},
+      h(Sel,{label:'Class',value:f.cls,onChange:e=>setF(x=>({...x,cls:e.target.value})),options:CLASSES,T}),
+      h(Sel,{label:'Gender',value:f.gender||'Male',onChange:e=>setF(x=>({...x,gender:e.target.value})),options:['Male','Female'],T})
+    ),
+    h('div',{style:{display:'grid',gridTemplateColumns:'1fr 1fr',gap:8}},
+      h(Inp,{label:'Date of Birth',type:'date',value:f.dob||'',onChange:e=>setF(x=>({...x,dob:e.target.value})),T}),
+      h(Inp,{label:'Nationality',value:f.nationality||'',onChange:e=>setF(x=>({...x,nationality:e.target.value})),T})
+    ),
+    h(Inp,{label:'Home Address',value:f.address||'',onChange:e=>setF(x=>({...x,address:e.target.value})),T}),
+    h('div',{style:{display:'grid',gridTemplateColumns:'1fr 1fr',gap:8}},
+      h(Inp,{label:'Parent/Guardian',value:f.parent||'',onChange:e=>setF(x=>({...x,parent:e.target.value})),T}),
+      h(Inp,{label:'Phone',value:f.phone||'',onChange:e=>setF(x=>({...x,phone:e.target.value})),T})
+    ),
+    h('div',{style:{display:'flex',gap:8,marginTop:4}},
+      h(Btn,{label:'Cancel',onClick:onCancel,color:T.text3,outline:true,full:true}),
+      h(Btn,{label:'Save Changes',onClick:()=>onSave(f),color:C.indigo,full:true})
+    )
+  );
+}
+
+function PFees({T,school,toast}){
+  const [students,setStudents]=useState(getStudents());
+  const [modal,setModal]=useState(null);const [amount,setAmount]=useState('');const [phone,setPhone]=useState('');const [method,setMethod]=useState('MoMo');const [paying,setPaying]=useState(false);const [receipt,setReceipt]=useState(null);
+  const total=students.reduce((a,s)=>a+s.fees,0),paid=students.reduce((a,s)=>a+s.paid,0);
+  const doPay=async()=>{
+    if(!phone||!amount)return;setPaying(true);await new Promise(r=>setTimeout(r,1500));
+    const ref='FLW-'+Math.random().toString(36).slice(2,9).toUpperCase();
+    const upd=students.map(s=>s.id===modal.id?{...s,paid:Math.min(s.fees,s.paid+Number(amount))}:s);
+    setStudents(upd);await DB.updateCol('students',upd);
+    const pay={id:'P'+Date.now(),studentId:modal.id,amount:+amount,method,ref,date:today()};
+    const pays=[pay,...(DB.col('payments')||[])];await DB.updateCol('payments',pays);
+    setReceipt({name:modal.name,amount,method,ref});setPaying(false);setModal(null);
+    toast('GHS '+amount+' received - Ref: '+ref);
+  };
+  return h(PageShell,{T,title:'Fees & Payments',subtitle:'Flutterwave · '+school.name},
+    h('div',{style:{display:'grid',gridTemplateColumns:'repeat(2,1fr)',gap:10,marginBottom:14}},
+      h(SC,{label:'Total Billed',value:fmtG(total),color:C.indigo,T}),h(SC,{label:'Collected',value:fmtG(paid),color:C.emerald,T}),
+      h(SC,{label:'Outstanding',value:fmtG(total-paid),color:C.rose,T}),h(SC,{label:'Rate',value:pct(paid,total||1)+'%',color:C.violet,T})
+    ),
+    receipt&&h('div',{style:{background:C.emeraldDim,border:'1px solid '+C.emerald+'35',borderRadius:12,padding:'11px 14px',marginBottom:14,display:'flex',justifyContent:'space-between',alignItems:'center',gap:8}},
+      h('p',{style:{fontSize:12,color:C.emerald,fontWeight:600}},'GHS '+receipt.amount+' paid by '+receipt.name+' via '+receipt.method+' - Ref: '+receipt.ref),
+      h('button',{onClick:()=>setReceipt(null),style:{background:'none',border:'none',cursor:'pointer',color:C.emerald,fontSize:18,fontFamily:'inherit'}},'x')
+    ),
+    students.map(s=>{const b=s.fees-s.paid;return h('div',{key:s.id,style:{background:T.surf,border:'1px solid '+T.brd,borderRadius:14,padding:14,marginBottom:10}},
+      h('div',{style:{display:'flex',alignItems:'center',gap:10,marginBottom:10}},
+        h(PassportPhoto,{src:s.passport,av:s.av,color:s.color,size:36}),
+        h('div',{style:{flex:1,minWidth:0}},h('p',{style:{fontWeight:700,color:T.text,fontSize:13,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}},s.name),h('p',{style:{fontSize:11,color:T.text2,marginTop:1}},s.cls)),
+        h(Tag,{label:b===0?'Paid':'Owing',color:b===0?C.emerald:C.rose,bg:b===0?C.emeraldDim:C.roseDim})
+      ),
+      h(PBar,{p:pct(s.paid,s.fees||1),color:C.emerald,T,slim:true}),
+      h('div',{style:{display:'flex',justifyContent:'space-between',alignItems:'center',marginTop:8}},
+        h('p',{style:{fontSize:12,color:T.text2}},'Balance: ',h('strong',{style:{color:b>0?C.rose:C.emerald}},'GHS '+b)),
+        b>0?h(Btn,{label:'Pay Now',onClick:()=>{setModal(s);setAmount(String(b));setPhone('');},color:C.indigo,sm:true}):h('span',{style:{fontSize:12,color:C.emerald,fontWeight:700}},'Cleared')
+      )
+    );}),
+    modal&&h(Sheet,{title:'Pay via Flutterwave',sub:modal.name+' - '+modal.cls,onClose:()=>setModal(null),T},
+      h('div',{style:{background:T.surf2,borderRadius:12,padding:'12px 14px',marginBottom:16,display:'flex',justifyContent:'space-between',alignItems:'center'}},
+        h('div',null,h('p',{style:{fontSize:13,color:T.text2}},'Outstanding'),h('p',{style:{fontSize:22,fontWeight:700,color:C.rose,marginTop:2}},'GHS '+(modal.fees-modal.paid))),
+        h(PassportPhoto,{src:modal.passport,av:modal.av,color:modal.color,size:44})
+      ),
+      h('div',{style:{marginBottom:14}},
+        h('label',{style:{fontSize:12,fontWeight:600,color:T.text2,display:'block',marginBottom:8}},'Payment Method'),
+        h('div',{style:{display:'grid',gridTemplateColumns:'repeat(3,1fr)',gap:8}},
+          ['MoMo','Card','Bank'].map(m=>h('button',{key:m,onClick:()=>setMethod(m),style:{padding:'10px 6px',borderRadius:10,border:'2px solid '+(method===m?C.indigo:T.brd),background:method===m?C.indigoDim:T.surf2,cursor:'pointer',fontSize:12,fontWeight:600,color:method===m?C.indigoL:T.text2,textAlign:'center',fontFamily:'inherit'}},m))
+        )
+      ),
+      h(Inp,{label:method==='MoMo'?'MoMo Number':'Card / Account Number',value:phone,onChange:e=>setPhone(e.target.value),placeholder:'055 XXX XXXX',T}),
+      h(Inp,{label:'Amount (GHS)',type:'number',value:amount,onChange:e=>setAmount(e.target.value),T}),
+      h('button',{onClick:doPay,disabled:paying||!phone||!amount,style:{width:'100%',background:paying||!phone||!amount?'rgba(150,160,180,.2)':'linear-gradient(135deg,'+C.emerald+','+C.emeraldL+')',color:paying||!phone||!amount?'rgba(150,160,180,.45)':'#fff',border:'none',padding:14,borderRadius:12,fontSize:15,fontWeight:700,cursor:paying||!phone||!amount?'not-allowed':'pointer',marginBottom:8,fontFamily:'inherit'}},paying?'Processing...':'Pay GHS '+(amount||0)),
+      h('p',{style:{textAlign:'center',fontSize:11,color:T.text3}},'Secured by Flutterwave')
+    )
+  );
+}
+
+function PLoans({T,toast}){
+  const [loans,setLoans]=useState(getLoans());const [open,setOpen]=useState(false);
+  const [f,setF]=useState({student:'',parent:'',amount:'',purpose:''});
+  const save=async upd=>{setLoans(upd);await DB.updateCol('loans',upd);};
+  return h(PageShell,{T,title:'Financial Aid',subtitle:'Student loan management'},
+    h('div',{style:{display:'flex',justifyContent:'flex-end',marginBottom:12}},h(Btn,{label:'New Request',onClick:()=>setOpen(true),color:C.indigo,sm:true,icon:IC.plus})),
+    h('div',{style:{display:'grid',gridTemplateColumns:'repeat(2,1fr)',gap:10,marginBottom:14}},
+      h(SC,{label:'Pending',value:loans.filter(l=>l.status==='Pending').length,color:C.rose,T}),
+      h(SC,{label:'Approved',value:loans.filter(l=>l.status==='Approved').length,color:C.emerald,T})
+    ),
+    loans.map(l=>h('div',{key:l.id,style:{background:T.surf,border:'1px solid '+T.brd,borderRadius:14,padding:16,marginBottom:10}},
+      h('div',{style:{display:'flex',justifyContent:'space-between',alignItems:'flex-start',marginBottom:8}},
+        h('div',null,h('p',{style:{fontWeight:700,color:T.text,fontSize:14}},l.student),h('p',{style:{fontSize:12,color:T.text2,marginTop:2}},'Guardian: '+l.parent)),
+        h(Tag,{label:l.status,color:l.status==='Approved'?C.emerald:C.amber,bg:l.status==='Approved'?C.emeraldDim:C.amberDim,dot:true})
+      ),
+      h('p',{style:{fontSize:12,color:T.text2,marginBottom:12}},l.purpose+' - '+l.date),
+      h('div',{style:{display:'flex',justifyContent:'space-between',alignItems:'center'}},
+        h('p',{style:{fontSize:20,fontWeight:700,color:C.indigo}},'GHS '+l.amount),
+        l.status==='Pending'&&h('div',{style:{display:'flex',gap:7}},
+          h(Btn,{label:'Approve',onClick:async()=>{const upd=loans.map(x=>x.id===l.id?{...x,status:'Approved'}:x);await save(upd);toast('Loan approved');},color:C.emerald,sm:true}),
+          h(Btn,{label:'Decline',onClick:async()=>{const upd=loans.filter(x=>x.id!==l.id);await save(upd);toast('Loan declined');},color:C.rose,outline:true,sm:true})
+        )
+      )
+    )),
+    open&&h(Sheet,{title:'Request Financial Aid',onClose:()=>setOpen(false),T},
+      h(Inp,{label:'Student Name',value:f.student,onChange:e=>setF(x=>({...x,student:e.target.value})),T}),
+      h(Inp,{label:'Parent/Guardian',value:f.parent,onChange:e=>setF(x=>({...x,parent:e.target.value})),T}),
+      h(Inp,{label:'Amount (GHS)',type:'number',value:f.amount,onChange:e=>setF(x=>({...x,amount:e.target.value})),T}),
+      h(Inp,{label:'Purpose',value:f.purpose,onChange:e=>setF(x=>({...x,purpose:e.target.value})),T,rows:2}),
+      h(Btn,{label:'Submit',onClick:async()=>{if(f.student&&f.amount){const nl={id:'L'+Date.now(),student:f.student,parent:f.parent,amount:+f.amount,status:'Pending',date:today(),purpose:f.purpose};await save([...loans,nl]);setOpen(false);toast('Request submitted');}},color:C.indigo,full:true})
+    )
+  );
+}
+
+function PAttendance({T,toast}){
+  const allStudents=getStudents();
+  const [cls,setCls]=useState(CLASSES[0]);const [date,setDate]=useState(today());const [saved,setSaved]=useState(false);
+  const [records,setRecords]=useState(()=>{const r={};allStudents.filter(s=>s.cls===CLASSES[0]).forEach(s=>{r[s.id]='present';});return r;});
+  const [history,setHistory]=useState(()=>DB.col('attendance')||[]);
+  const students=allStudents.filter(s=>s.cls===cls);
+  const counts={present:0,absent:0,late:0};Object.values(records).forEach(v=>{counts[v]=(counts[v]||0)+1;});
+  useEffect(()=>{const r={};getStudents().filter(s=>s.cls===cls).forEach(s=>{r[s.id]='present';});setRecords(r);setSaved(false);},[cls]);
+  const save=async()=>{
+    const entry={id:'ATT'+Date.now(),date,cls,present:counts.present,absent:counts.absent,late:counts.late,total:students.length,records:{...records}};
+    const upd=[entry,...history.slice(0,49)];setHistory(upd);setSaved(true);
+    await DB.updateCol('attendance',upd);toast('Attendance saved');
+  };
+  const STATUS=[['present','Present',C.emerald],['late','Late',C.amber],['absent','Absent',C.rose]];
+  return h(PageShell,{T,title:'Attendance Register',subtitle:'Daily roll call'},
+    h(Card,{T,mb:12},
+      h('div',{style:{display:'grid',gridTemplateColumns:'1fr 1fr',gap:10}},
+        h(Sel,{label:'Class',value:cls,onChange:e=>setCls(e.target.value),options:CLASSES,T}),
+        h(Inp,{label:'Date',type:'date',value:date,onChange:e=>setDate(e.target.value),T})
+      ),
+      h('div',{style:{display:'grid',gridTemplateColumns:'repeat(3,1fr)',gap:8,marginBottom:12}},
+        [['Present',counts.present,C.emerald],['Late',counts.late,C.amber],['Absent',counts.absent,C.rose]].map(([l,v,c])=>h('div',{key:l,style:{background:c+'10',border:'1px solid '+c+'22',borderRadius:11,padding:10,textAlign:'center'}},h('p',{style:{fontSize:20,fontWeight:700,color:c}},v),h('p',{style:{fontSize:11,color:T.text2}},l)))
+      ),
+      h(PBar,{p:pct(counts.present,students.length||1),color:C.emerald,T,slim:true})
+    ),
+    h(Card,{T,title:'Roll Call - '+cls,mb:12,p:0},
+      students.length===0?h('p',{style:{padding:16,fontSize:13,color:T.text3,textAlign:'center'}},'No students in this class'):
+      students.map((s,i)=>h('div',{key:s.id,style:{display:'flex',alignItems:'center',gap:10,padding:'11px 14px',borderBottom:i<students.length-1?'1px solid '+T.brd:'none'}},
+        h(PassportPhoto,{src:s.passport,av:s.av,color:s.color,size:32}),
+        h('div',{style:{flex:1,minWidth:0}},h('p',{style:{fontSize:13,fontWeight:600,color:T.text,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}},s.name),h('p',{style:{fontSize:11,color:T.text2}},s.id)),
+        h('div',{style:{display:'flex',gap:4}},
+          STATUS.map(([val,lbl,c])=>h('button',{key:val,onClick:()=>{setRecords(r=>({...r,[s.id]:val}));setSaved(false);},style:{padding:'5px 8px',borderRadius:8,border:'1.5px solid '+(records[s.id]===val?c:T.brd),background:records[s.id]===val?c+'18':'transparent',color:records[s.id]===val?c:T.text3,fontSize:10,fontWeight:records[s.id]===val?700:400,cursor:'pointer',fontFamily:'inherit'}},lbl))
+        )
+      ))
+    ),
+    h(Btn,{label:saved?'Saved':'Save Attendance',onClick:save,color:saved?C.emerald:C.indigo,full:true}),
+    history.length>0&&h(Card,{T,title:'Recent History',mb:0,p:0,style:{marginTop:14}},
+      history.slice(0,6).map((h2,i)=>h('div',{key:h2.id||i,style:{display:'grid',gridTemplateColumns:'90px 70px 1fr auto',alignItems:'center',gap:8,padding:'9px 14px',borderBottom:i<5?'1px solid '+T.brd:'none'}},
+        h('p',{style:{fontSize:12,color:T.text2}},h2.date),h('p',{style:{fontSize:12,fontWeight:600,color:T.text}},h2.cls),
+        h(PBar,{p:pct(h2.present,h2.total||1),color:C.emerald,T,slim:true}),
+        h('p',{style:{fontSize:12,fontWeight:700,color:C.emerald}},pct(h2.present,h2.total||1)+'%')
+      ))
+    )
+  );
+}
+
+function PClassTest({T,toast}){
+  const [tests,setTests]=useState(()=>DB.col('classtests')||[]);const [open,setOpen]=useState(false);const [mode,setMode]=useState('manual');const [aiGen,setAiGen]=useState(false);const [aiQs,setAiQs]=useState(null);const [scoring,setScoring]=useState(null);
+  const [f,setF]=useState({subject:'Mathematics',cls:CLASSES[0],title:'',date:today(),maxScore:'30',topic:''});
+  const allStudents=getStudents();
+  const saveTests=async upd=>{setTests(upd);await DB.updateCol('classtests',upd);};
+  const genAI=async()=>{if(!f.topic.trim())return;setAiGen(true);try{const raw=await callAI('Create a 5-question class test for '+f.cls+' on '+f.topic+' in '+f.subject+'. Return ONLY a JSON array: [{"q":"...","answer":"...","marks":'+Math.round(+f.maxScore/5)+'}]','Return only valid JSON array.');setAiQs(JSON.parse(raw.replace(/```json|```/g,'').trim()));}catch{setAiQs([{q:'Sample question',answer:'Sample answer',marks:6}]);}setAiGen(false);};
+  const startScoring=t=>{const sc={};allStudents.filter(s=>s.cls===t.cls).forEach(s=>{sc[s.id]=t.scores[s.id]??'';});setScoring({...t,editScores:sc});};
+  const saveScores=async()=>{const upd=tests.map(t=>t.id===scoring.id?{...t,scores:{...scoring.editScores}}:t);await saveTests(upd);setScoring(null);toast('Scores saved');};
+  const create=async()=>{if(!f.title.trim())return;const nt={id:'CT'+Date.now(),subject:f.subject,cls:f.cls,title:f.title,date:f.date,type:mode==='ai'?'AI':'Manual',maxScore:+f.maxScore,scores:{}};await saveTests([...tests,nt]);setOpen(false);setAiQs(null);setF({subject:'Mathematics',cls:CLASSES[0],title:'',date:today(),maxScore:'30',topic:''});toast('Test created');};
+  return h(PageShell,{T,title:'Class Tests',subtitle:'Manual or AI-generated'},
+    h('div',{style:{display:'flex',justifyContent:'flex-end',marginBottom:12}},h(Btn,{label:'New Test',onClick:()=>setOpen(true),color:C.indigo,sm:true,icon:IC.plus})),
+    tests.map(t=>{const scored=Object.keys(t.scores).length;const avg=scored?Math.round(Object.values(t.scores).reduce((a,b)=>a+b,0)/scored):0;return h(Card,{key:t.id,T,mb:12},
+      h('div',{style:{display:'flex',justifyContent:'space-between',alignItems:'flex-start',marginBottom:10}},h('div',null,h('p',{style:{fontWeight:700,fontSize:14,color:T.text}},t.title),h('p',{style:{fontSize:12,color:T.text2,marginTop:2}},t.subject+' - '+t.cls+' - '+t.date)),h(Tag,{label:t.type==='AI'?'Claude AI':'Manual',color:t.type==='AI'?C.violet:C.sky,bg:t.type==='AI'?C.violetDim:C.skyDim})),
+      h('div',{style:{display:'grid',gridTemplateColumns:'repeat(3,1fr)',gap:8,marginBottom:12}},[['Max',t.maxScore,T.text2],['Scored',scored,C.indigo],['Avg',avg||'N/A',avg>=t.maxScore*.6?C.emerald:C.amber]].map(([l,v,c])=>h('div',{key:l,style:{background:T.surf2,borderRadius:9,padding:9,textAlign:'center'}},h('p',{style:{fontSize:15,fontWeight:700,color:c}},v),h('p',{style:{fontSize:10,color:T.text3}},l)))),
+      h(Btn,{label:'Enter / Edit Scores',onClick:()=>startScoring(t),color:C.emerald,full:true,sm:true})
+    );}),
+    scoring&&h(Sheet,{title:'Enter Scores',sub:scoring.title,onClose:()=>setScoring(null),T},
+      allStudents.filter(s=>s.cls===scoring.cls).map(s=>h('div',{key:s.id,style:{display:'flex',alignItems:'center',gap:10,marginBottom:10}},
+        h(PassportPhoto,{src:s.passport,av:s.av,color:s.color,size:30}),
+        h('p',{style:{flex:1,fontSize:13,fontWeight:600,color:T.text}},s.name),
+        h('input',{type:'number',min:0,max:scoring.maxScore,value:scoring.editScores[s.id]??'',onChange:e=>setScoring(sc=>({...sc,editScores:{...sc.editScores,[s.id]:+e.target.value}})),style:{width:64,padding:'7px 10px',borderRadius:9,border:'1.5px solid '+T.inpB,fontSize:14,textAlign:'center',background:T.inp,color:T.text,outline:'none',fontFamily:'inherit'},onFocus:e=>e.target.style.borderColor=C.indigo,onBlur:e=>e.target.style.borderColor=T.inpB}),
+        h('span',{style:{fontSize:11,color:T.text3}},'/ '+scoring.maxScore)
+      )),
+      h(Btn,{label:'Save Scores',onClick:saveScores,color:C.indigo,full:true})
+    ),
+    open&&h(Sheet,{title:'Create Class Test',onClose:()=>setOpen(false),T},
+      h('div',{style:{display:'flex',gap:6,marginBottom:14}},[['manual','Manual'],['ai','AI Generate']].map(([m,l])=>h('button',{key:m,onClick:()=>setMode(m),style:{flex:1,padding:9,borderRadius:10,border:'2px solid '+(mode===m?C.indigo:T.brd),background:mode===m?C.indigoDim:T.surf2,color:mode===m?C.indigoL:T.text2,cursor:'pointer',fontWeight:mode===m?700:400,fontSize:13,fontFamily:'inherit'}},l))),
+      h('div',{style:{display:'grid',gridTemplateColumns:'1fr 1fr',gap:8}},h(Sel,{label:'Subject',value:f.subject,onChange:e=>setF(x=>({...x,subject:e.target.value})),options:SUBJECTS,T}),h(Sel,{label:'Class',value:f.cls,onChange:e=>setF(x=>({...x,cls:e.target.value})),options:CLASSES,T})),
+      h(Inp,{label:'Title',value:f.title,onChange:e=>setF(x=>({...x,title:e.target.value})),placeholder:'e.g. Algebra Quiz 1',T}),
+      h('div',{style:{display:'grid',gridTemplateColumns:'1fr 1fr',gap:8}},h(Inp,{label:'Date',type:'date',value:f.date,onChange:e=>setF(x=>({...x,date:e.target.value})),T}),h(Inp,{label:'Max Score',type:'number',value:f.maxScore,onChange:e=>setF(x=>({...x,maxScore:e.target.value})),T})),
+      mode==='ai'&&h(Fragment,null,
+        h(Inp,{label:'Topic',value:f.topic,onChange:e=>setF(x=>({...x,topic:e.target.value})),placeholder:'e.g. Pythagoras theorem',T}),
+        h(Btn,{label:aiGen?'Generating...':'Generate with AI',onClick:genAI,color:C.violet,full:true,loading:aiGen}),
+        aiQs&&h('div',{style:{marginTop:12,background:T.surf2,borderRadius:12,padding:12,maxHeight:180,overflowY:'auto'}},aiQs.map((q,i)=>h('div',{key:i,style:{marginBottom:8,padding:'9px 10px',background:T.surf,borderRadius:9,border:'1px solid '+T.brd}},h('p',{style:{fontSize:12,fontWeight:600,color:T.text}},'Q'+(i+1)+': '+q.q),h('p',{style:{fontSize:11,color:C.emerald,marginTop:3}},'Answer: '+q.answer))))
+      ),
+      h('div',{style:{marginTop:12}},h(Btn,{label:'Create Test',onClick:create,color:C.indigo,full:true}))
+    )
+  );
+}
+
+function PProjects({T,toast}){
+  const [projects,setProjects]=useState(()=>DB.col('projects')||[]);const [open,setOpen]=useState(false);const [grading,setGrading]=useState(null);
+  const [f,setF]=useState({title:'',subject:'Mathematics',cls:CLASSES[0],due:'',maxScore:'50',desc:''});
+  const allStudents=getStudents();
+  const save=async upd=>{setProjects(upd);await DB.updateCol('projects',upd);};
+  const create=async()=>{if(!f.title.trim())return;const np={id:'P'+Date.now(),title:f.title,subject:f.subject,cls:f.cls,due:f.due,maxScore:+f.maxScore,desc:f.desc,submissions:{}};await save([...projects,np]);setOpen(false);setF({title:'',subject:'Mathematics',cls:CLASSES[0],due:'',maxScore:'50',desc:''});toast('Project created');};
+  const saveGrade=async()=>{const upd=projects.map(p=>p.id===grading.id?{...p,submissions:{...grading.editSubs}}:p);await save(upd);setGrading(null);toast('Grades saved');};
+  return h(PageShell,{T,title:'Student Projects',subtitle:'Assign, track and grade'},
+    h('div',{style:{display:'flex',justifyContent:'flex-end',marginBottom:12}},h(Btn,{label:'New Project',onClick:()=>setOpen(true),color:C.indigo,sm:true,icon:IC.plus})),
+    projects.map(p=>{const subs=Object.keys(p.submissions).length;const total=allStudents.filter(s=>s.cls===p.cls).length;const avg=subs?Math.round(Object.values(p.submissions).reduce((a,b)=>a+b.score,0)/subs):0;return h(Card,{key:p.id,T,mb:12},
+      h('div',{style:{display:'flex',justifyContent:'space-between',alignItems:'flex-start',marginBottom:10}},h('div',null,h('p',{style:{fontWeight:700,fontSize:14,color:T.text}},p.title),h('p',{style:{fontSize:12,color:T.text2,marginTop:2}},p.subject+' - '+p.cls+(p.due?' - Due: '+p.due:''))),h(Tag,{label:subs+'/'+total,color:subs===total?C.emerald:C.amber,bg:subs===total?C.emeraldDim:C.amberDim})),
+      h('div',{style:{display:'grid',gridTemplateColumns:'repeat(3,1fr)',gap:8,marginBottom:12}},[['Max',p.maxScore,T.text2],['Graded',subs,C.indigo],['Avg',avg||'N/A',avg>0?C.emerald:T.text3]].map(([l,v,c])=>h('div',{key:l,style:{background:T.surf2,borderRadius:9,padding:9,textAlign:'center'}},h('p',{style:{fontSize:15,fontWeight:700,color:c}},v),h('p',{style:{fontSize:10,color:T.text3}},l)))),
+      h(PBar,{p:pct(subs,total||1),color:C.indigo,T,slim:true}),
+      h('div',{style:{marginTop:10}},h(Btn,{label:'Grade Submissions',onClick:()=>{const es={};allStudents.filter(s=>s.cls===p.cls).forEach(s=>{es[s.id]={score:p.submissions[s.id]?.score??0,note:p.submissions[s.id]?.note??''};});setGrading({...p,editSubs:es});},color:C.violet,full:true,sm:true}))
+    );}),
+    grading&&h(Sheet,{title:'Grade Project',sub:grading.title+' - Max: '+grading.maxScore,onClose:()=>setGrading(null),T},
+      allStudents.filter(s=>s.cls===grading.cls).map(s=>h('div',{key:s.id,style:{background:T.surf2,borderRadius:11,padding:'11px 12px',marginBottom:10}},
+        h('div',{style:{display:'flex',alignItems:'center',gap:9,marginBottom:8}},h(PassportPhoto,{src:s.passport,av:s.av,color:s.color,size:28}),h('p',{style:{fontSize:13,fontWeight:600,color:T.text}},s.name)),
+        h('div',{style:{display:'flex',gap:8}},
+          h('div',{style:{flex:'0 0 70px'}},h('p',{style:{fontSize:10,color:T.text3,marginBottom:4}},'Score / '+grading.maxScore),h('input',{type:'number',min:0,max:grading.maxScore,value:grading.editSubs[s.id]?.score??0,onChange:e=>setGrading(g=>({...g,editSubs:{...g.editSubs,[s.id]:{...g.editSubs[s.id],score:+e.target.value}}})),style:{width:'100%',padding:'7px 8px',borderRadius:9,border:'1.5px solid '+T.inpB,fontSize:14,textAlign:'center',background:T.inp,color:T.text,outline:'none',fontFamily:'inherit'},onFocus:e=>e.target.style.borderColor=C.indigo,onBlur:e=>e.target.style.borderColor=T.inpB})),
+          h('div',{style:{flex:1}},h('p',{style:{fontSize:10,color:T.text3,marginBottom:4}},'Note'),h('input',{value:grading.editSubs[s.id]?.note??'',onChange:e=>setGrading(g=>({...g,editSubs:{...g.editSubs,[s.id]:{...g.editSubs[s.id],note:e.target.value}}})),placeholder:'Optional remark...',style:{width:'100%',padding:'7px 10px',borderRadius:9,border:'1.5px solid '+T.inpB,fontSize:12,background:T.inp,color:T.text,outline:'none',boxSizing:'border-box',fontFamily:'inherit'},onFocus:e=>e.target.style.borderColor=C.indigo,onBlur:e=>e.target.style.borderColor=T.inpB}))
+        )
+      )),
+      h(Btn,{label:'Save All Grades',onClick:saveGrade,color:C.indigo,full:true})
+    ),
+    open&&h(Sheet,{title:'Create Project',onClose:()=>setOpen(false),T},
+      h(Inp,{label:'Project Title',value:f.title,onChange:e=>setF(x=>({...x,title:e.target.value})),T}),
+      h('div',{style:{display:'grid',gridTemplateColumns:'1fr 1fr',gap:8}},h(Sel,{label:'Subject',value:f.subject,onChange:e=>setF(x=>({...x,subject:e.target.value})),options:SUBJECTS,T}),h(Sel,{label:'Class',value:f.cls,onChange:e=>setF(x=>({...x,cls:e.target.value})),options:CLASSES,T})),
+      h('div',{style:{display:'grid',gridTemplateColumns:'1fr 1fr',gap:8}},h(Inp,{label:'Due Date',type:'date',value:f.due,onChange:e=>setF(x=>({...x,due:e.target.value})),T}),h(Inp,{label:'Max Score',type:'number',value:f.maxScore,onChange:e=>setF(x=>({...x,maxScore:e.target.value})),T})),
+      h(Inp,{label:'Description',value:f.desc,onChange:e=>setF(x=>({...x,desc:e.target.value})),T,rows:2}),
+      h(Btn,{label:'Create Project',onClick:create,color:C.indigo,full:true})
+    )
+  );
+}
+
+function PSBA({T,toast}){
+  const allStudents=getStudents();
+  const initSBA=()=>{const stored=DB.col('sba');if(stored&&Object.keys(stored).length>0)return stored;const d={};const studs=getStudents();CLASSES.forEach(cls=>{d[cls]={};SUBJECTS.forEach(sub=>{d[cls][sub]={};studs.filter(s=>s.cls===cls).forEach(s=>{d[cls][sub][s.id]={sba:0,exam:0};});});});return d;};
+  const [sbaData,setSBAData]=useState(initSBA);const [cls,setCls]=useState(CLASSES[0]);const [sub,setSub]=useState('Mathematics');const [saved,setSaved]=useState(false);
+  const students=allStudents.filter(s=>s.cls===cls);
+  const curData=(sbaData[cls]&&sbaData[cls][sub])||{};
+  const update=(sid,field,val)=>{const num=Math.max(0,Math.min(50,+val||0));setSBAData(d=>({...d,[cls]:{...d[cls],[sub]:{...d[cls][sub],[sid]:{...((d[cls]&&d[cls][sub]&&d[cls][sub][sid])||{sba:0,exam:0}),[field]:num}}}}));setSaved(false);};
+  const save=async()=>{await DB.updateCol('sba',sbaData);setSaved(true);toast('SBA saved - '+sub+' - '+cls);};
+  const rows=students.map(s=>{const r=curData[s.id]||{sba:0,exam:0};const total=r.sba+r.exam;const pr=getProficiency(total);return{...s,sba:r.sba,exam:r.exam,total,band:pr.band,color:pr.color};});
+  const bandCounts={HP:0,P:0,AP:0,D:0,E:0,U:0};rows.forEach(r=>{bandCounts[r.band]=(bandCounts[r.band]||0)+1;});
+  const passing=rows.filter(r=>r.total>=50).length;
+  return h(PageShell,{T,title:'SBA & Exam Marks',subtitle:'SBA 50% + Exam 50% = 100%'},
+    h(Card,{T,mb:12},
+      h('div',{style:{display:'grid',gridTemplateColumns:'1fr 1fr',gap:10}},h(Sel,{label:'Class',value:cls,onChange:e=>{setCls(e.target.value);setSaved(false);},options:CLASSES,T}),h(Sel,{label:'Subject',value:sub,onChange:e=>{setSub(e.target.value);setSaved(false);},options:SUBJECTS,T}))
+    ),
+    students.length===0?h('p',{style:{color:T.text3,fontSize:13,textAlign:'center',padding:'40px 0'}},'No students in this class'):h(Fragment,null,
+      h(Card,{T,mb:12,p:0},
+        h('div',{style:{display:'grid',gridTemplateColumns:'1fr 80px 80px 60px 52px',gap:6,padding:'9px 14px',background:T.surf2,borderRadius:'14px 14px 0 0',borderBottom:'1px solid '+T.brd}},
+          ['Student','SBA /50','Exam /50','Total','Band'].map(hl=>h('p',{key:hl,style:{fontSize:11,fontWeight:700,color:T.text3,textAlign:hl==='Student'?'left':'center'}},hl))
+        ),
+        rows.map((s,i)=>h('div',{key:s.id,style:{display:'grid',gridTemplateColumns:'1fr 80px 80px 60px 52px',gap:6,padding:'10px 14px',borderBottom:i<rows.length-1?'1px solid '+T.brd:'none',alignItems:'center'}},
+          h('div',{style:{display:'flex',alignItems:'center',gap:8,minWidth:0}},h(PassportPhoto,{src:s.passport,av:s.av,color:s.color,size:26}),h('p',{style:{fontSize:12,fontWeight:600,color:T.text,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}},s.name)),
+          ['sba','exam'].map(field=>h('input',{key:field,type:'number',min:0,max:50,value:s[field],onChange:e=>update(s.id,field,e.target.value),style:{width:'100%',padding:'6px 8px',borderRadius:8,border:'1.5px solid '+T.inpB,fontSize:13,textAlign:'center',background:T.inp,color:T.text,outline:'none',boxSizing:'border-box',fontFamily:'inherit'},onFocus:e=>e.target.style.borderColor=C.indigo,onBlur:e=>e.target.style.borderColor=T.inpB})),
+          h('p',{style:{fontSize:13,fontWeight:700,color:T.text,textAlign:'center'}},s.total),
+          h('div',{style:{display:'flex',justifyContent:'center'}},h(Tag,{label:s.band,color:s.color,bg:s.color+'15'}))
+        ))
+      ),
+      h(Card,{T,mb:12,title:'Proficiency Distribution'},
+        [['HP','Highly Proficient (90-100)',C.emerald],['P','Proficient (80-89)',C.indigo],['AP','Approaching Proficiency (70-79)',C.sky],['D','Developing (60-69)',C.amber],['E','Emerging (50-59)',C.rose],['U','Unsatisfactory (< 50)','#dc2626']].map(([band,label,c])=>h('div',{key:band,style:{marginBottom:10}},
+          h('div',{style:{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:4}},
+            h('div',{style:{display:'flex',alignItems:'center',gap:7}},h(Tag,{label:band,color:c,bg:c+'15'}),h('p',{style:{fontSize:12,color:T.text2}},label)),
+            h('p',{style:{fontSize:12,fontWeight:700,color:c}},(bandCounts[band]||0)+' student'+(bandCounts[band]!==1?'s':''))
+          ),
+          h(PBar,{p:pct(bandCounts[band]||0,students.length),color:c,T,slim:true})
+        )),
+        h('div',{style:{display:'flex',justifyContent:'space-between',marginTop:12,padding:'10px 12px',background:T.surf2,borderRadius:10}},
+          h('p',{style:{fontSize:13,color:T.text2}},'Pass rate (50 and above)'),
+          h('p',{style:{fontSize:13,fontWeight:700,color:passing/students.length>=0.5?C.emerald:C.rose}},passing+'/'+students.length+' ('+pct(passing,students.length)+'%)')
+        )
+      ),
+      h(Btn,{label:saved?'Marks Saved':'Save Marks',onClick:save,color:saved?C.emerald:C.indigo,full:true})
+    )
+  );
+}
+
+function PReports({T,school}){
+  const allStudents=getStudents();
+  const [sel,setSel]=useState(allStudents[0]||null);const [ready,setReady]=useState(false);
+  const sbaData=DB.col('sba')||{};
+  const subjectMarks=SUBJECTS.slice(0,8).map(name=>{
+    const r=(sbaData[sel?.cls]&&sbaData[sel?.cls][name]&&sbaData[sel?.cls][name][sel?.id])||{sba:0,exam:0};
+    return{name,sba:r.sba,exam:r.exam,total:r.sba+r.exam};
+  });
+  const avg=sel&&subjectMarks.length?Math.round(subjectMarks.reduce((a,r)=>a+r.total,0)/subjectMarks.length):0;
+  const {band:ovBand,label:ovLabel,color:ovColor}=getProficiency(avg);
+  const passing=subjectMarks.filter(r=>r.total>=50).length;
+  if(!sel)return h(PageShell,{T,title:'Report Cards',subtitle:'No students enrolled yet'});
+  return h('div',null,
+    h('div',{style:{marginBottom:14}},h('h2',{style:{fontSize:16,fontWeight:700,color:T.text}},'Report Cards'),h('p',{style:{fontSize:12,color:T.text2,marginTop:2}},'SBA 50% + Exam 50%')),
+    h('div',{style:{display:'flex',gap:8,overflowX:'auto',marginBottom:14,paddingBottom:4,scrollbarWidth:'none'}},
+      allStudents.map(s=>h('button',{key:s.id,onClick:()=>{setSel(s);setReady(false);},style:{display:'flex',alignItems:'center',gap:8,padding:'9px 12px',borderRadius:12,border:'2px solid '+(sel.id===s.id?C.indigo:T.brd),background:sel.id===s.id?C.indigoDim:T.surf,cursor:'pointer',whiteSpace:'nowrap',flexShrink:0,fontFamily:'inherit'}},
+        h(PassportPhoto,{src:s.passport,av:s.av,color:s.color,size:24}),h('div',{style:{textAlign:'left'}},h('p',{style:{fontSize:12,fontWeight:700,color:T.text}},s.name.split(' ')[0]),h('p',{style:{fontSize:10,color:T.text2}},s.cls))
+      ))
+    ),
+    h(Btn,{label:'Generate Report Card',onClick:()=>setReady(true),color:C.indigo,full:true}),
+    ready&&h(Card,{T,mb:0,p:0,accent:C.indigo},
+      h('div',{style:{padding:'16px 16px 12px',textAlign:'center',borderBottom:'1px solid '+T.brd,background:C.indigo+'06'}},
+        h('p',{style:{fontWeight:800,fontSize:16,color:T.text}},school.name||'My School'),
+        h('p',{style:{fontSize:11,color:T.text2,marginTop:3,letterSpacing:0.3}},'TERMINAL REPORT - TERM 2 - 2024/2025 ACADEMIC YEAR')
+      ),
+      h('div',{style:{padding:'14px 16px'}},
+        h('div',{style:{display:'grid',gridTemplateColumns:'1fr auto',gap:12,marginBottom:14,background:T.surf2,borderRadius:10,padding:12,alignItems:'center'}},
+          h('div',{style:{display:'grid',gridTemplateColumns:'1fr 1fr',gap:8}},
+            [['Name',sel.name],['Class',sel.cls],['ID',sel.id],['Position','—']].map(([l,v])=>h('div',{key:l},h('p',{style:{fontSize:10,color:T.text3}},l),h('p',{style:{fontSize:13,fontWeight:600,color:T.text,marginTop:2}},v)))
+          ),
+          h(PassportPhoto,{src:sel.passport,av:sel.av,color:sel.color,size:72})
+        ),
+        h('div',{style:{background:C.indigo+'08',border:'1px solid '+C.indigo+'20',borderRadius:10,padding:'9px 12px',marginBottom:12,display:'flex',gap:8,alignItems:'center'}},
+          h(Ic,{p:IC.sba,s:14,c:C.indigoL}),
+          h('p',{style:{fontSize:11,color:T.text2}},'SBA (50%) + Exam (50%) = Total /100')
+        ),
+        h('div',{style:{border:'1px solid '+T.brd,borderRadius:10,overflow:'hidden',marginBottom:14}},
+          h('div',{style:{display:'grid',gridTemplateColumns:'2fr 52px 52px 52px 80px',gap:0,background:'linear-gradient(135deg,'+C.indigo+','+C.violet+')',padding:'8px 12px'}},
+            ['Subject','SBA','Exam','Total','Proficiency'].map(hl=>h('p',{key:hl,style:{fontSize:10,fontWeight:700,color:'#fff',letterSpacing:0.3,textAlign:hl==='Subject'?'left':'center'}},hl))
+          ),
+          subjectMarks.map((r,i)=>{const pr=getProficiency(r.total);return h('div',{key:r.name,style:{display:'grid',gridTemplateColumns:'2fr 52px 52px 52px 80px',gap:0,padding:'9px 12px',background:i%2===0?T.surf:T.surf2,alignItems:'center',borderBottom:i<subjectMarks.length-1?'1px solid '+T.brd:'none'}},
+            h('p',{style:{fontSize:12,color:T.text}},r.name),
+            h('p',{style:{fontSize:12,color:T.text2,textAlign:'center'}},r.sba),
+            h('p',{style:{fontSize:12,color:T.text2,textAlign:'center'}},r.exam),
+            h('p',{style:{fontSize:13,fontWeight:700,color:T.text,textAlign:'center'}},r.total),
+            h('div',{style:{display:'flex',justifyContent:'center'}},h(Tag,{label:pr.band,color:pr.color,bg:pr.color+'15'}))
+          );})
+        ),
+        h('div',{style:{display:'grid',gridTemplateColumns:'repeat(3,1fr)',gap:8,marginBottom:14}},
+          h(SC,{label:'Average',value:avg+'%',color:ovColor,T}),h(SC,{label:'Overall',value:ovBand,color:ovColor,T,sub:ovLabel}),h(SC,{label:'Pass Rate',value:pct(passing,subjectMarks.length)+'%',color:C.violet,T})
+        ),
+        h('div',{style:{background:T.surf2,borderRadius:10,padding:12,marginBottom:14}},
+          h('p',{style:{fontSize:11,fontWeight:600,color:T.text2,marginBottom:5,letterSpacing:0.3}},"CLASS TEACHER'S REMARKS"),
+          h('p',{style:{fontSize:13,color:T.text,lineHeight:1.7}},sel.name+' - ',h('em',{style:{color:ovColor}},ovLabel+'.'),' '+getRemark(ovBand))
+        ),
+        h('button',{onClick:()=>window.print(),className:'no-print',style:{width:'100%',background:'linear-gradient(135deg,'+C.indigo+','+C.violet+')',color:'#fff',border:'none',padding:13,borderRadius:12,fontSize:14,fontWeight:700,cursor:'pointer',fontFamily:'inherit'}},'Print Report Card')
+      )
+    )
+  );
+}
+
+function PIntel({T,school}){
+  const ts=school.terms||[{l:'T1 25',f:0,c:0,s:0,i:0,o:0}];
+  const cur=ts.at(-1);
+  const rate=pct(cur.c||0,cur.f||1);
+  const [inc,setInc]=useState(10);
+  const projF=Math.round((cur.f||0)*(1+inc/100));const projR=Math.round(projF*(rate/100));
+  return h(PageShell,{T,title:'Financial Intelligence',subtitle:'6-term analysis'},
+    h('div',{style:{display:'grid',gridTemplateColumns:'repeat(2,1fr)',gap:10,marginBottom:14}},
+      h(SC,{label:'Collection Rate',value:rate+'%',color:C.indigo,T,spark:ts.map(t=>pct(t.c||0,t.f||1))}),
+      h(SC,{label:'Outstanding',value:fmtG((cur.f||0)-(cur.c||0)),color:C.rose,T}),
+      h(SC,{label:'Students',value:cur.s||0,color:C.emerald,T}),
+      h(SC,{label:'Net Transfers',value:(cur.i||0)-(cur.o||0)>=0?'+'+(cur.i||0)-(cur.o||0):(cur.i||0)-(cur.o||0),color:C.violet,T})
+    ),
+    h(Card,{T,mb:14,title:'Projection Scenario'},
+      h('div',{style:{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:10}},
+        h('p',{style:{fontSize:13,color:T.text}},'Fee increase'),
+        h('span',{style:{fontSize:22,fontWeight:700,color:C.indigoL}},'+'+inc+'%')
+      ),
+      h('input',{type:'range',min:0,max:40,step:1,value:inc,onChange:e=>setInc(+e.target.value),style:{width:'100%',accentColor:C.indigo}}),
+      h('div',{style:{display:'grid',gridTemplateColumns:'repeat(2,1fr)',gap:10,marginTop:14}},
+        h(SC,{label:'Projected Fees',value:fmtG(projF),color:C.indigo,T}),
+        h(SC,{label:'Projected Revenue',value:fmtG(projR),color:C.emerald,T})
+      )
+    ),
+    h(Card,{T,title:'Term History',mb:0,p:0},
+      ts.map((t,i)=>{const r=pct(t.c||0,t.f||1);return h('div',{key:t.l,style:{display:'grid',gridTemplateColumns:'52px 1fr 44px',alignItems:'center',gap:10,padding:'9px 14px',borderBottom:i<ts.length-1?'1px solid '+T.brd:'none'}},
+        h('p',{style:{fontSize:12,color:T.text2}},t.l),
+        h(PBar,{p:r,color:r>=80?C.emerald:r>=60?C.amber:C.rose,T,slim:true}),
+        h('p',{style:{fontSize:12,fontWeight:700,color:r>=80?C.emerald:r>=60?C.amber:C.rose,textAlign:'right'}},r+'%')
+      );})
+    )
+  );
+}
+
+function PHW({T,toast}){
+  const [hw,setHw]=useState(()=>DB.col('classtests')||[]);const [sub,setSub]=useState('Mathematics');const [cls,setCls]=useState(CLASSES[0]);const [topic,setTopic]=useState('');const [result,setResult]=useState(null);const [loading,setLoading]=useState(false);
+  const gen=async()=>{if(!topic.trim())return;setLoading(true);setResult(null);try{const r=await callAI('Create a complete homework assignment for '+cls+' on '+topic+' in '+sub+'. Include objectives, 5 questions and marking guide.','You are a Ghanaian GES curriculum specialist.');setResult(r);}catch{setResult('Connection error.');}setLoading(false);};
+  return h(PageShell,{T,title:'Homework AI',subtitle:'Generate assignments with Claude'},
+    h(Card,{T,mb:14,title:'Generate Assignment'},
+      h('div',{style:{display:'grid',gridTemplateColumns:'1fr 1fr',gap:10}},h(Sel,{label:'Subject',value:sub,onChange:e=>setSub(e.target.value),options:SUBJECTS,T}),h(Sel,{label:'Class',value:cls,onChange:e=>setCls(e.target.value),options:CLASSES,T})),
+      h(Inp,{label:'Topic',value:topic,onChange:e=>setTopic(e.target.value),placeholder:'e.g. Quadratic equations...',T}),
+      h(Btn,{label:loading?'Generating...':'Generate Homework',onClick:gen,color:C.violet,full:true,loading})
+    ),
+    result&&h(Card,{T,mb:14,title:'Generated'},
+      h('pre',{style:{whiteSpace:'pre-wrap',fontSize:13,lineHeight:1.8,color:T.text,fontFamily:'inherit',maxHeight:280,overflowY:'auto'}},result),
+      h('div',{style:{display:'flex',gap:8,marginTop:10}},
+        h(Btn,{label:'Save',onClick:()=>{setResult(null);setTopic('');toast('Homework saved');},color:C.emerald,sm:true}),
+        h(Btn,{label:'Discard',onClick:()=>setResult(null),color:C.rose,outline:true,sm:true})
+      )
+    )
+  );
+}
+
+function PExams({T,school,toast}){
+  const EXAM_Q=[{q:'What is 15 x 12?',opts:['170','180','190','160'],ans:1},{q:'Planet closest to the Sun?',opts:['Venus','Earth','Mercury','Mars'],ans:2},{q:'What is H2O?',opts:['Salt','Water','Oxygen','Hydrogen'],ans:1},{q:'Author of Things Fall Apart?',opts:['Wole Soyinka','Chinua Achebe','Ngugi','Ben Okri'],ans:1},{q:'Capital of Ghana?',opts:['Kumasi','Takoradi','Accra','Cape Coast'],ans:2}];
+  const [questions,setQuestions]=useState(EXAM_Q);const [exAns,setExAns]=useState({});const [done,setDone]=useState(false);const [building,setBuilding]=useState(false);const [sub,setSub]=useState('Mathematics');
+  const score=questions.filter((q,i)=>exAns[i]===q.ans).length;const p=Math.round((score/questions.length)*100);
+  const gen=async()=>{setBuilding(true);try{const raw=await callAI('Create a 6-question entrance exam for '+sub+'. Return ONLY a JSON array: [{"q":"...","opts":["...","...","...","..."],"ans":0}]','Return only valid JSON array.');setQuestions(JSON.parse(raw.replace(/```json|```/g,'').trim()));setExAns({});setDone(false);toast('AI exam generated');}catch{toast('Error - using defaults.');}setBuilding(false);};
+  const reset=()=>{setExAns({});setDone(false);setQuestions(EXAM_Q);};
+  return h(PageShell,{T,title:'Entrance Exams',subtitle:school.name+' - Auto-graded'},
+    !done?h(Fragment,null,
+      h(Card,{T,mb:14},
+        h('div',{style:{display:'grid',gridTemplateColumns:'1fr auto',gap:10,alignItems:'flex-end'}},
+          h(Sel,{label:'Generate AI Exam For',value:sub,onChange:e=>setSub(e.target.value),options:SUBJECTS,T}),
+          h('div',{style:{marginBottom:14}},h(Btn,{label:building?'Generating...':'Generate',onClick:gen,color:C.violet,loading:building}))
+        )
+      ),
+      questions.map((q,qi)=>h(Card,{key:qi,T,mb:12},
+        h('p',{style:{fontWeight:600,fontSize:11,color:T.text3,marginBottom:8}},'Q'+(qi+1)+' OF '+questions.length),
+        h('p',{style:{fontSize:14,color:T.text,marginBottom:13,fontWeight:500,lineHeight:1.6}},q.q),
+        q.opts.map((o,oi)=>h('label',{key:oi,style:{display:'flex',alignItems:'center',gap:10,padding:'11px 13px',borderRadius:11,border:'2px solid '+(exAns[qi]===oi?C.indigo:T.brd),background:exAns[qi]===oi?C.indigoDim:T.surf2,cursor:'pointer',fontSize:13,color:T.text,marginBottom:8}},
+          h('input',{type:'radio',name:'q'+qi,checked:exAns[qi]===oi,onChange:()=>setExAns(a=>({...a,[qi]:oi})),style:{accentColor:C.indigo,width:15,height:15}}),o
+        ))
+      )),
+      h(Btn,{label:Object.keys(exAns).length<questions.length?'Answer all ('+Object.keys(exAns).length+'/'+questions.length+')':'Submit Exam',onClick:()=>setDone(true),color:C.indigo,full:true,disabled:Object.keys(exAns).length<questions.length})
+    ):h(Card,{T},
+      h('div',{style:{textAlign:'center',padding:'12px 0 20px'}},
+        h('p',{style:{fontSize:52,fontWeight:800,color:p>=50?C.emerald:C.rose,letterSpacing:-3,lineHeight:1}},p+'%'),
+        h('p',{style:{color:T.text2,fontSize:14,margin:'8px 0 16px'}},score+' of '+questions.length+' correct'),
+        h('div',{style:{padding:'12px 16px',borderRadius:12,background:p>=50?C.emeraldDim:C.roseDim,marginBottom:20}},
+          h('p',{style:{fontWeight:700,fontSize:14,color:p>=50?C.emerald:C.rose}},p>=50?'You qualify for admission!':'Below cut-off. Please try again.')
+        )
+      ),
+      h(Btn,{label:'Retake Exam',onClick:reset,color:C.indigo,outline:true,full:true})
+    )
+  );
+}
+
+function PTransfers({T,toast}){
+  const [cleared,setCleared]=useState({});const [modal,setModal]=useState(null);const [phone,setPhone]=useState('');const [paying,setPaying]=useState(false);
+  const transfers=getStudents().filter(s=>s.transfer);
+  const doPay=async()=>{if(!phone)return;setPaying(true);await new Promise(r=>setTimeout(r,1400));setCleared(p=>({...p,[modal.id]:true}));setPaying(false);setModal(null);toast('Arrears cleared for '+modal.name);};
+  return h(PageShell,{T,title:'Transfers & Arrears'},
+    h('div',{style:{display:'grid',gridTemplateColumns:'repeat(2,1fr)',gap:10,marginBottom:14}},
+      h(SC,{label:'Transfer Students',value:transfers.length,color:C.indigo,T}),
+      h(SC,{label:'Total Arrears',value:fmtG(transfers.reduce((a,s)=>a+(s.arrears||0),0)),color:C.amber,T})
+    ),
+    transfers.length===0&&h('div',{style:{background:T.surf,border:'1px solid '+T.brd,borderRadius:14,padding:24,textAlign:'center',color:T.text3,fontSize:13}},'No transfer students enrolled.'),
+    transfers.map(s=>{const due=s.fees-s.paid+(cleared[s.id]?0:(s.arrears||0));return h('div',{key:s.id,style:{background:T.surf,border:'1px solid '+T.brd,borderRadius:16,padding:16,marginBottom:12}},
+      h('div',{style:{display:'flex',justifyContent:'space-between',alignItems:'flex-start',marginBottom:12}},
+        h('div',{style:{display:'flex',alignItems:'center',gap:11}},h(PassportPhoto,{src:s.passport,av:s.av,color:s.color,size:44}),h('div',null,h('p',{style:{fontWeight:700,fontSize:14,color:T.text}},s.name),h('p',{style:{fontSize:12,color:T.text2,marginTop:2}},'From '+s.prev+' - '+s.cls))),
+        h(Tag,{label:cleared[s.id]?'Cleared':'Pending',color:cleared[s.id]?C.emerald:C.amber,bg:cleared[s.id]?C.emeraldDim:C.amberDim,dot:true})
+      ),
+      !cleared[s.id]&&h(Btn,{label:'Clear via Flutterwave',onClick:()=>{setModal(s);setPhone('');},color:C.indigo,full:true})
+    );}),
+    modal&&h(Sheet,{title:'Clear Arrears',sub:modal.name,onClose:()=>setModal(null),T},
+      h(Inp,{label:'MoMo / Card Number',value:phone,onChange:e=>setPhone(e.target.value),placeholder:'055 XXX XXXX',T}),
+      h('button',{onClick:doPay,disabled:paying||!phone,style:{width:'100%',background:paying||!phone?'rgba(150,160,180,.2)':'linear-gradient(135deg,'+C.emerald+','+C.emeraldL+')',color:paying||!phone?'rgba(150,160,180,.45)':'#fff',border:'none',padding:14,borderRadius:12,fontSize:15,fontWeight:700,cursor:paying||!phone?'not-allowed':'pointer',fontFamily:'inherit'}},paying?'Processing...':'Pay GHS '+(modal.fees-modal.paid+(modal.arrears||0))+' to clear')
+    )
+  );
+}
+
+/* AI Classroom */
+function PClass({T,school,mob,user,toast}){
+  const isTeacher=user?.role==='Teacher'||user?.role==='Super Admin'||user?.role==='School Admin';
+  const allItems=useClassroomItems();
+  const [tab,setTab]=useState('lesson');
+  const [sub,setSub]=useState('Mathematics');const [slides,setSlides]=useState(null);const [loading,setLoading]=useState(false);
+  const [idx,setIdx]=useState(0);const [ans,setAns]=useState({});const [done,setDone]=useState(false);
+  const [msgs,setMsgs]=useState([]);const [aiIn,setAiIn]=useState('');const [aiLoad,setAiLoad]=useState(false);const [chatOpen,setChatOpen]=useState(false);
+  const [audioState,setAudioState]=useState('idle');const [audioScript,setAudioScript]=useState('');const [speakIdx,setSpeakIdx]=useState(0);
+  const sentences=useRef([]);const chatRef=useRef(null);
+  useEffect(()=>{if(chatRef.current)chatRef.current.scrollTop=chatRef.current.scrollHeight;},[msgs]);
+  useEffect(()=>()=>stopSpeak(),[]);
+
+  /* create tab state */
+  const [createType,setCreateType]=useState('homework');const [cf,setCf]=useState({title:'',subject:'Mathematics',cls:CLASSES[0],due:'',desc:'',topic:'',maxScore:'30'});const [aiGenCreate,setAiGenCreate]=useState(false);const [aiGenResult,setAiGenResult]=useState('');
+  const setCfK=(k,v)=>setCf(x=>({...x,[k]:v}));
+
+  const genAiContent=async()=>{if(!cf.topic.trim())return;setAiGenCreate(true);setAiGenResult('');try{const tl=createType==='homework'?'homework assignment':createType==='classtest'?'class test':'project brief';const r=await callAI('Generate a complete '+tl+' for '+cf.cls+' on '+cf.topic+' in '+cf.subject+'. Include clear instructions and objectives.','Ghanaian GES teacher. Be thorough.');setAiGenResult(r);}catch{setAiGenResult('Connection error.');}setAiGenCreate(false);};
+  const publishItem=async()=>{if(!cf.title.trim())return;const lbl=createType==='homework'?'Homework':createType==='classtest'?'Class Test':'Project';await ClassroomStore.add({id:'ci'+Date.now(),type:createType,title:cf.title,subject:cf.subject,cls:cf.cls,due:cf.due,by:user?.name||'Teacher',createdAt:today(),desc:cf.desc||aiGenResult.slice(0,200),fullContent:aiGenResult||cf.desc,maxScore:createType!=='homework'?+cf.maxScore:undefined});setCf({title:'',subject:'Mathematics',cls:CLASSES[0],due:'',desc:'',topic:'',maxScore:'30'});setAiGenResult('');setTab('feed');toast(lbl+' published to students');};
+
+  const launch=async()=>{setLoading(true);setSlides(null);stopSpeak();setAudioState('idle');setAudioScript('');try{const prompt='Create a 4-slide lesson for '+sub+'. Return ONLY valid JSON: {"title":"...","slides":[{"heading":"...","content":"...","keyPoints":["...","...","..."],"example":"A detailed worked example","scenario":"A Ghanaian real-life scenario","quizQ":"...","quizOpts":["...","...","...","..."],"quizAns":0}]}';const raw=await callAI(prompt,'Ghanaian secondary school teacher. Each slide must include a concrete example and a relatable Ghanaian scenario. Return only valid compact JSON.');const data=JSON.parse(raw.replace(/```json|```/g,'').trim());setSlides(data);setIdx(0);setAns({});setDone(false);setMsgs([]);}catch{setSlides({title:sub,slides:[{heading:'Introduction to '+sub,content:'Welcome to today lesson on '+sub+'. We will explore key concepts step by step.',keyPoints:['Build understanding','Apply with examples','Test knowledge'],example:'Let us solve a sample problem step by step.',scenario:'Imagine Ama runs a chop bar and needs to calculate daily earnings.',quizQ:'What is the first step when solving a word problem?',quizOpts:['Guess','Read carefully and identify what is asked','Add all numbers','Skip to answer'],quizAns:1}]});setIdx(0);setAns({});setDone(false);setMsgs([]);}setLoading(false);};
+
+  const loadAudio=async slide=>{setAudioState('loading');setAudioScript('');try{const kp=(slide.keyPoints||[]).join('; ');const ex=slide.example||'';const prompt='You are a warm Ghanaian teacher teaching '+slide.heading+' in '+sub+' to JHS students. Deliver a rich spoken lesson. Start with a greeting. Explain clearly. Give 2-3 worked examples using Ghanaian names and everyday situations like market prices, farming, football. Describe a vivid real-life scenario. Explain common mistakes. Summarise with 3 key takeaways. Encourage students. Slide: '+slide.content+'. Key points: '+kp+'. Example: '+ex+'. Minimum 400 words. No formatting.';const script=await callAI(prompt,'Write a detailed human-like teaching script. No markdown, just spoken text.');setAudioScript(script);sentences.current=script.match(/[^.!?]+[.!?]+/g)||[script];setSpeakIdx(0);setAudioState('speaking');speakSent(0,sentences.current);}catch{setAudioScript('Could not load. Check connection.');setAudioState('idle');}};
+  const speakSent=(i,sents)=>{if(i>=sents.length){setAudioState('idle');return;}setSpeakIdx(i);speak(sents[i],()=>speakSent(i+1,sents));};
+  const handlePlay=()=>{if(audioState==='loading')return;if(audioState==='speaking'){window.speechSynthesis?.pause();setAudioState('paused');}else if(audioState==='paused'){window.speechSynthesis?.resume();setAudioState('speaking');}else{if(slides?.slides?.[idx])loadAudio(slides.slides[idx]);}};
+  const handleStop=()=>{stopSpeak();setAudioState('idle');setSpeakIdx(0);};
+  const ask=async()=>{if(!aiIn.trim()||aiLoad)return;const m=aiIn.trim();setAiIn('');setMsgs(p=>[...p,{r:'u',t:m}]);setAiLoad(true);try{const cur=slides?.slides?.[idx];const ctx=cur?'Current slide: '+cur.heading+'. Content: '+cur.content:'';const sys='You are an expert warm tutor teaching '+sub+' at '+school.name+' in Ghana. '+ctx+' Answer thoroughly with examples, scenarios, and encouragement.';const rep=await callAI(m,sys);setMsgs(p=>[...p,{r:'a',t:rep}]);}catch{setMsgs(p=>[...p,{r:'a',t:'Connection error.'}]);}setAiLoad(false);};
+  const sl=slides?.slides?.[idx];const total=slides?.slides?.length||0;
+  const tabs=isTeacher?[['lesson','Lesson'],['feed','Published'],['create','Create']]:[['lesson','Classroom'],['feed','My Work']];
+
+  return h('div',null,
+    h('div',{style:{marginBottom:14}},h('h2',{style:{fontSize:16,fontWeight:700,color:T.text}},'AI Classroom'),h('p',{style:{fontSize:12,color:T.text2,marginTop:2}},isTeacher?'Teach, assign and manage':'Your lessons and assignments')),
+    h('div',{style:{display:'flex',gap:0,borderBottom:'1px solid '+T.brd,marginBottom:16}},
+      tabs.map(([v,l])=>h('button',{key:v,onClick:()=>setTab(v),style:{padding:'8px 16px',fontSize:13,cursor:'pointer',border:'none',background:'transparent',color:tab===v?T.text:T.text2,fontWeight:tab===v?700:400,borderBottom:tab===v?'2px solid '+C.indigo:'2px solid transparent',whiteSpace:'nowrap',fontFamily:'inherit'}},l))
+    ),
+
+    /* FEED */
+    tab==='feed'&&h('div',null,
+      isTeacher&&h('div',{style:{display:'flex',justifyContent:'flex-end',marginBottom:12}},h(Btn,{label:'+ Publish New',onClick:()=>setTab('create'),color:C.indigo,sm:true})),
+      allItems.length===0&&h('p',{style:{color:T.text3,textAlign:'center',padding:'30px 0',fontSize:13}},'Nothing published yet.'),
+      allItems.map(item=>{const tc=item.type==='homework'?C.violet:item.type==='classtest'?C.sky:C.amber;return h('div',{key:item.id,style:{background:T.surf,border:'1px solid '+T.brd,borderRadius:14,padding:'13px 14px',marginBottom:10}},
+        h('div',{style:{display:'flex',alignItems:'center',gap:10}},
+          h('div',{style:{width:34,height:34,borderRadius:9,background:tc+'15',display:'flex',alignItems:'center',justifyContent:'center',flexShrink:0}},h(Ic,{p:IC[item.type==='classtest'?'classtest':item.type==='project'?'projects':'hw'],s:16,c:tc})),
+          h('div',{style:{flex:1,minWidth:0}},
+            h('p',{style:{fontWeight:700,fontSize:13,color:T.text,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}},item.title),
+            h('p',{style:{fontSize:11,color:T.text2}},item.subject+' - '+item.cls+(item.due?' - Due: '+item.due:'')+' - By '+item.by)
+          ),
+          h(Tag,{label:item.type==='homework'?'HW':item.type==='classtest'?'Test':'Proj',color:tc,bg:tc+'15'})
+        ),
+        item.fullContent&&h('p',{style:{fontSize:12,color:T.text2,marginTop:8,lineHeight:1.6,overflow:'hidden',WebkitLineClamp:2,display:'-webkit-box',WebkitBoxOrient:'vertical'}},item.fullContent.slice(0,150)+'...')
+      );})
+    ),
+
+    /* CREATE */
+    tab==='create'&&isTeacher&&h('div',null,
+      h('div',{style:{display:'flex',gap:6,marginBottom:16}},
+        [['homework','Homework',C.violet],['classtest','Class Test',C.sky],['project','Project',C.amber]].map(([t,l,c])=>h('button',{key:t,onClick:()=>setCreateType(t),style:{flex:1,padding:'10px 6px',borderRadius:11,border:'2px solid '+(createType===t?c:T.brd),background:createType===t?c+'12':'transparent',cursor:'pointer',fontSize:12,fontWeight:createType===t?700:400,color:createType===t?c:T.text3,fontFamily:'inherit'}},l))
+      ),
+      h(Inp,{label:'Title',value:cf.title,onChange:e=>setCfK('title',e.target.value),T}),
+      h('div',{style:{display:'grid',gridTemplateColumns:'1fr 1fr',gap:8}},h(Sel,{label:'Subject',value:cf.subject,onChange:e=>setCfK('subject',e.target.value),options:SUBJECTS,T}),h(Sel,{label:'Class',value:cf.cls,onChange:e=>setCfK('cls',e.target.value),options:CLASSES,T})),
+      h('div',{style:{display:'grid',gridTemplateColumns:'1fr 1fr',gap:8}},h(Inp,{label:'Due Date',type:'date',value:cf.due,onChange:e=>setCfK('due',e.target.value),T}),createType!=='homework'&&h(Inp,{label:'Max Score',type:'number',value:cf.maxScore,onChange:e=>setCfK('maxScore',e.target.value),T})),
+      h(Inp,{label:'Instructions',value:cf.desc,onChange:e=>setCfK('desc',e.target.value),T,rows:2}),
+      h('div',{style:{background:T.surf2,borderRadius:12,padding:'12px 14px',marginBottom:14}},
+        h('p',{style:{fontSize:12,fontWeight:600,color:T.text,marginBottom:8}},'Generate with Claude AI'),
+        h(Inp,{label:'Topic',value:cf.topic,onChange:e=>setCfK('topic',e.target.value),placeholder:'e.g. Simple interest...',T}),
+        h(Btn,{label:aiGenCreate?'Generating...':'Generate with AI',onClick:genAiContent,color:C.violet,full:true,loading:aiGenCreate}),
+        aiGenResult&&h('pre',{style:{marginTop:12,whiteSpace:'pre-wrap',fontSize:12,color:T.text,lineHeight:1.7,fontFamily:'inherit',maxHeight:200,overflowY:'auto'}},aiGenResult)
+      ),
+      h(Btn,{label:'Publish to Students',onClick:publishItem,color:C.emerald,full:true})
+    ),
+
+    /* LESSON */
+    tab==='lesson'&&h('div',null,
+      !slides?h('div',null,
+        h(Card,{T,mb:14,title:'Launch AI Lesson'},
+          h(Sel,{label:'Subject',value:sub,onChange:e=>setSub(e.target.value),options:SUBJECTS,T}),
+          h('div',{style:{background:C.violet+'0a',border:'1px solid '+C.violet+'22',borderRadius:10,padding:'11px 13px',marginBottom:14,display:'flex',gap:10}},
+            h(Ic,{p:'M15.536 8.464a5 5 0 010 7.072M12 18.364A7 7 0 1112 5.636',s:16,c:C.violet}),
+            h('p',{style:{fontSize:12,color:T.text2,lineHeight:1.7}},'Audio Tutor generates a deep spoken lesson with Ghanaian examples, scenarios, and common mistakes. Tap Play on any slide.')
+          ),
+          h(Btn,{label:loading?'Building lesson...':'Launch AI Lesson',onClick:launch,color:C.indigo,full:true,loading})
+        ),
+        h(Card,{T,title:'Ask AI Tutor',mb:0},
+          h('div',{ref:chatRef,style:{height:200,overflowY:'auto',background:T.surf2,borderRadius:10,padding:12,marginBottom:10}},
+            msgs.length===0&&h('p',{style:{color:T.text3,fontSize:13,textAlign:'center',marginTop:76}},'Ask your AI tutor any question...'),
+            msgs.map((m,i)=>h('div',{key:i,style:{display:'flex',justifyContent:m.r==='u'?'flex-end':'flex-start',marginBottom:8}},
+              h('div',{style:{background:m.r==='u'?'linear-gradient(135deg,'+C.indigo+','+C.violet+')':T.surf,color:m.r==='u'?'#fff':T.text,borderRadius:12,padding:'10px 13px',maxWidth:'85%',fontSize:13,lineHeight:1.75,border:m.r==='a'?'1px solid '+T.brd:'none',whiteSpace:'pre-wrap'}},m.t)
+            )),
+            aiLoad&&h('p',{style:{fontSize:12,color:T.text3}},'Thinking...')
+          ),
+          h('div',{style:{display:'flex',gap:8}},
+            h('input',{value:aiIn,onChange:e=>setAiIn(e.target.value),onKeyDown:e=>e.key==='Enter'&&ask(),placeholder:'Ask anything...',style:{flex:1,padding:'10px 12px',borderRadius:10,border:'1px solid '+T.inpB,fontSize:13,outline:'none',background:T.inp,color:T.text,fontFamily:'inherit'},onFocus:e=>e.target.style.borderColor=C.indigo,onBlur:e=>e.target.style.borderColor=T.inpB}),
+            h(Btn,{label:'Ask',onClick:ask,color:C.indigo})
+          )
+        )
+      ):h('div',null,
+        /* slide header */
+        h('div',{style:{background:'linear-gradient(135deg,'+C.indigo+','+C.violet+')',borderRadius:14,padding:'13px 16px',marginBottom:14}},
+          h('div',{style:{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:10}},
+            h('p',{style:{fontWeight:700,fontSize:14,color:'#fff'}},slides.title),
+            h('div',{style:{display:'flex',gap:6,alignItems:'center'}},
+              h('p',{style:{fontSize:12,color:'rgba(255,255,255,.6)'}},(idx+1)+'/'+total),
+              h('button',{onClick:()=>{stopSpeak();setSlides(null);setAudioState('idle');},style:{background:'rgba(255,255,255,.15)',color:'#fff',border:'none',width:26,height:26,borderRadius:7,cursor:'pointer',display:'flex',alignItems:'center',justifyContent:'center',fontFamily:'inherit'}},h(Ic,{p:IC.close,s:13,c:'#fff'}))
+            )
+          ),
+          h('div',{style:{display:'flex',gap:4,marginBottom:10}},
+            slides.slides.map((_,i)=>h('div',{key:i,onClick:()=>{setIdx(i);setDone(false);stopSpeak();setAudioState('idle');},style:{flex:1,height:3,borderRadius:2,background:i===idx?'#fff':i<idx?'rgba(255,255,255,.5)':'rgba(255,255,255,.2)',cursor:'pointer'}}))
+          ),
+          h('div',{style:{display:'flex',gap:6}},
+            h('button',{onClick:()=>{setIdx(x=>Math.max(0,x-1));setDone(false);stopSpeak();setAudioState('idle');},disabled:idx===0,style:{flex:1,background:'rgba(255,255,255,.12)',color:idx===0?'rgba(255,255,255,.3)':'#fff',border:'none',padding:8,borderRadius:9,cursor:idx===0?'not-allowed':'pointer',fontSize:12,fontFamily:'inherit'}},'Prev'),
+            h('button',{onClick:()=>{setIdx(x=>Math.min(total-1,x+1));setDone(false);stopSpeak();setAudioState('idle');},disabled:idx===total-1,style:{flex:2,background:'rgba(255,255,255,.2)',color:idx===total-1?'rgba(255,255,255,.4)':'#fff',border:'none',padding:8,borderRadius:9,cursor:idx===total-1?'default':'pointer',fontSize:12,fontWeight:600,fontFamily:'inherit'}},'Next Slide')
+          )
+        ),
+        sl&&h(Fragment,null,
+          h(Card,{T,mb:12},
+            h('h3',{style:{fontWeight:700,fontSize:16,color:C.indigoL,marginBottom:10}},sl.heading),
+            h('p',{style:{fontSize:14,lineHeight:1.85,color:T.text,marginBottom:14}},sl.content),
+            /* audio */
+            h('div',{style:{background:C.violet+'0a',border:'1px solid '+C.violet+'22',borderRadius:12,padding:'12px 14px',marginBottom:14}},
+              h('div',{style:{display:'flex',alignItems:'center',justifyContent:'space-between',gap:10}},
+                h('div',{style:{display:'flex',alignItems:'center',gap:9}},
+                  h('div',{style:{width:36,height:36,borderRadius:'50%',background:audioState==='speaking'?'linear-gradient(135deg,'+C.violet+','+C.indigo+')':C.violet+'18',display:'flex',alignItems:'center',justifyContent:'center',flexShrink:0}},
+                    audioState==='loading'
+                      ?h('div',{style:{width:16,height:16,border:'2px solid '+C.violet,borderTopColor:'transparent',borderRadius:'50%',animation:'spin 1s linear infinite'}})
+                      :h(Ic,{p:audioState==='speaking'?'M5.586 15H4a1 1 0 01-1-1v-4a1 1 0 011-1h1.586l4.707-4.707C10.923 3.663 12 4.109 12 5v14c0 .891-1.077 1.337-1.707.707L5.586 15z M17.657 6.343a8 8 0 010 11.314':'M15.536 8.464a5 5 0 010 7.072M12 18.364A7 7 0 1112 5.636',s:18,c:C.violet})
+                  ),
+                  h('div',null,
+                    h('p',{style:{fontSize:13,fontWeight:700,color:T.text}},'Audio Tutor'),
+                    h('p',{style:{fontSize:11,color:T.text2}},audioState==='idle'?'Deep lesson with examples and scenarios':audioState==='loading'?'Preparing lesson...':audioState==='speaking'?'Teaching now...':'Paused')
+                  )
+                ),
+                h('div',{style:{display:'flex',gap:6}},
+                  h('button',{onClick:handlePlay,disabled:audioState==='loading',style:{padding:'8px 14px',borderRadius:9,border:'1.5px solid '+C.violet,background:audioState==='speaking'?C.violet:C.violetDim,color:audioState==='speaking'?'#fff':C.violet,cursor:audioState==='loading'?'not-allowed':'pointer',fontSize:12,fontWeight:700,fontFamily:'inherit'}},audioState==='idle'?'Play':audioState==='loading'?'...':audioState==='speaking'?'Pause':'Resume'),
+                  audioState!=='idle'&&h('button',{onClick:handleStop,style:{padding:'8px 10px',borderRadius:9,border:'1.5px solid '+T.brd,background:'transparent',color:T.text2,cursor:'pointer',fontSize:12,fontFamily:'inherit'}},'Stop')
+                )
+              ),
+              audioState!=='idle'&&audioScript&&h('div',{style:{marginTop:12,background:T.surf,borderRadius:9,padding:'10px 12px',maxHeight:130,overflowY:'auto',border:'1px solid '+T.brd}},
+                h('p',{style:{fontSize:10,fontWeight:700,color:T.text3,marginBottom:6,letterSpacing:1}},'TUTOR SCRIPT'),
+                sentences.current.map((s,i)=>h('span',{key:i,style:{fontSize:12,lineHeight:1.8,color:i===speakIdx?C.indigoL:i<speakIdx?T.text3:T.text2,fontWeight:i===speakIdx?600:400}},s+' '))
+              )
+            ),
+            /* key points */
+            h('div',{style:{background:T.surf2,borderRadius:11,padding:14,marginBottom:14}},
+              h('p',{style:{fontSize:10,fontWeight:700,color:T.text3,marginBottom:10,letterSpacing:1}},'KEY POINTS'),
+              sl.keyPoints&&sl.keyPoints.map((pt,i)=>h('div',{key:i,style:{display:'flex',gap:9,marginBottom:8,fontSize:13,color:T.text,alignItems:'flex-start'}},
+                h('div',{style:{width:18,height:18,borderRadius:5,background:C.indigoDim,display:'flex',alignItems:'center',justifyContent:'center',flexShrink:0,marginTop:1}},h(Ic,{p:IC.check,s:10,c:C.indigoL})),pt
+              ))
+            ),
+            sl.example&&h('div',{style:{background:C.emerald+'0a',border:'1px solid '+C.emerald+'20',borderRadius:11,padding:'12px 14px',marginBottom:14}},
+              h('p',{style:{fontSize:10,fontWeight:700,color:C.emerald,marginBottom:6,letterSpacing:1}},'WORKED EXAMPLE'),
+              h('p',{style:{fontSize:13,color:T.text,lineHeight:1.8}},sl.example)
+            ),
+            sl.scenario&&h('div',{style:{background:C.amber+'0a',border:'1px solid '+C.amber+'20',borderRadius:11,padding:'12px 14px'}},
+              h('p',{style:{fontSize:10,fontWeight:700,color:C.amber,marginBottom:6,letterSpacing:1}},'REAL-LIFE SCENARIO'),
+              h('p',{style:{fontSize:13,color:T.text,lineHeight:1.8}},sl.scenario)
+            )
+          ),
+          h(Card,{T,mb:12,title:'Knowledge Check'},
+            h('p',{style:{fontSize:14,color:T.text,marginBottom:12,fontWeight:500,lineHeight:1.5}},sl.quizQ),
+            h('div',{style:{display:'flex',flexDirection:'column',gap:8,marginBottom:12}},
+              sl.quizOpts&&sl.quizOpts.map((o,oi)=>{const sel=ans[idx]===oi,corr=done&&oi===sl.quizAns,wrong=done&&sel&&oi!==sl.quizAns;return h('button',{key:oi,onClick:()=>!done&&setAns(a=>({...a,[idx]:oi})),style:{padding:'11px 13px',borderRadius:11,border:'2px solid '+(corr?C.emerald:wrong?C.rose:sel?C.indigo:T.brd),background:corr?C.emeraldDim:wrong?C.roseDim:sel?C.indigoDim:T.surf2,fontSize:13,cursor:done?'default':'pointer',textAlign:'left',color:T.text,fontWeight:sel||corr?600:400,fontFamily:'inherit'}},o);})
+            ),
+            !done
+              ?h(Btn,{label:'Submit Answer',onClick:()=>setDone(true),color:C.indigo,full:true,disabled:ans[idx]===undefined})
+              :h('div',{style:{padding:'12px 14px',borderRadius:11,background:ans[idx]===sl.quizAns?C.emeraldDim:C.roseDim}},
+                h('p',{style:{fontWeight:700,color:ans[idx]===sl.quizAns?C.emerald:C.rose,marginBottom:4}},ans[idx]===sl.quizAns?'Correct! Well done.':'Incorrect. Answer: '+(sl.quizOpts&&sl.quizOpts[sl.quizAns])),
+                h('button',{onClick:()=>setDone(false),style:{fontSize:12,background:'none',border:'none',color:T.text2,cursor:'pointer',fontFamily:'inherit'}},'Try again')
+              )
+          )
+        ),
+        /* floating chat */
+        h('div',{style:{position:'fixed',bottom:mob?76:24,right:16,zIndex:100}},
+          chatOpen&&h('div',{style:{position:'absolute',bottom:58,right:0,width:Math.min(320,window.innerWidth-32),background:T.surf,border:'1px solid '+T.brd,borderRadius:16,padding:14,boxShadow:'0 8px 32px rgba(0,0,0,.3)'}},
+            h('div',{style:{display:'flex',alignItems:'center',gap:8,marginBottom:10,paddingBottom:8,borderBottom:'1px solid '+T.brd}},
+              h('div',{style:{width:28,height:28,borderRadius:'50%',background:'linear-gradient(135deg,'+C.indigo+','+C.violet+')',display:'flex',alignItems:'center',justifyContent:'center'}},h(Ic,{p:IC.class,s:13,c:'#fff'})),
+              h('div',null,h('p',{style:{fontWeight:700,fontSize:12,color:T.text}},'AI Tutor Chat'),h('p',{style:{fontSize:10,color:T.text2}},'Detailed answers with examples'))
+            ),
+            h('div',{ref:chatRef,style:{height:180,overflowY:'auto',background:T.surf2,borderRadius:9,padding:10,marginBottom:8}},
+              msgs.length===0&&h('p',{style:{color:T.text3,fontSize:11,textAlign:'center',marginTop:68}},'Ask about this slide...'),
+              msgs.map((m,i)=>h('div',{key:i,style:{marginBottom:8}},h('p',{style:{fontWeight:700,fontSize:10,color:m.r==='u'?C.indigo:C.violet,marginBottom:2}},m.r==='u'?'YOU':'AI TUTOR'),h('p',{style:{fontSize:12,color:T.text,lineHeight:1.65,whiteSpace:'pre-wrap'}},m.t))),
+              aiLoad&&h('p',{style:{fontSize:11,color:T.text3}},'Tutor is thinking...')
+            ),
+            h('div',{style:{display:'flex',gap:6}},
+              h('input',{value:aiIn,onChange:e=>setAiIn(e.target.value),onKeyDown:e=>e.key==='Enter'&&ask(),placeholder:'Ask a question...',style:{flex:1,padding:'9px 11px',borderRadius:9,border:'1px solid '+T.inpB,fontSize:12,outline:'none',background:T.inp,color:T.text,fontFamily:'inherit'},onFocus:e=>e.target.style.borderColor=C.indigo,onBlur:e=>e.target.style.borderColor=T.inpB}),
+              h(Btn,{label:'Ask',onClick:ask,color:C.indigo,sm:true})
+            )
+          ),
+          h('button',{onClick:()=>setChatOpen(o=>!o),style:{width:50,height:50,borderRadius:'50%',background:'linear-gradient(135deg,'+C.indigo+','+C.violet+')',border:'none',cursor:'pointer',display:'flex',alignItems:'center',justifyContent:'center',boxShadow:'0 4px 16px rgba(79,70,229,.45)',fontFamily:'inherit'}},
+            h(Ic,{p:chatOpen?IC.close:IC.chat,s:22,c:'#fff'})
+          )
+        )
+      )
+    )
+  );
+}
+
+/* ── mount ── */
+createRoot(document.getElementById('root')).render(h(App));
+</script>
+</body>
+</html>
